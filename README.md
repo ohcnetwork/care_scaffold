@@ -52,9 +52,10 @@ Run Git commands and source searches in the intended repository: each plugin's s
 trackable inside its own Git root, with its own ignores for secrets, dependencies and build output.
 
 Generated skill copies in `/.github/skills/` are ignored too. Source `skills/` and `templates/`
-remain tracked scaffold content. Bootstrap clones missing core directories and preserves existing
-repositories on reruns; record their actual revisions in `.agent/`. Do not update core revisions
-or edit core tracked files as part of plugin work.
+remain tracked scaffold content. Bootstrap clones missing core directories and fast-forwards
+existing ones to the latest `origin/develop`, so plugins are always built against the latest core.
+A checkout that is on another branch or has local changes is left untouched and reported. Record
+the resulting revisions in `.agent/`. Never edit core tracked files as part of plugin work.
 
 From this checkout, after cloning core and configuring ports, generate a plugin with:
 
