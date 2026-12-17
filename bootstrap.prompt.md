@@ -71,8 +71,9 @@ If starting without a scaffold checkout, clone it first:
 git clone https://github.com/ohcnetwork/care_scaffold.git
 ```
 
-Inside the scaffold workspace, clone each core only if its directory does not exist. An existing
-path must be the exact Git root, not a directory that resolves to the scaffold repository:
+Inside the scaffold workspace, clone each missing core, and fast-forward each existing one to the
+latest `origin/develop`. **Plugins are always built on the latest core.** An existing path must be
+the exact Git root, not a directory that resolves to the scaffold repository:
 
 ```bash
 for core in care care_fe; do
@@ -82,15 +83,24 @@ for core in care care_fe; do
   fi
   [ ! -L "$core_path" ] || { echo "Refusing symlinked core: $core_path"; exit 1; }
   [ "$(git -C "$core_path" rev-parse --show-toplevel)" = "$core_path" ] || exit 1
+  # Latest core, without touching local work: only a clean develop checkout is fast-forwarded.
+  if [ "$(git -C "$core_path" branch --show-current)" = develop ] &&
+     [ -z "$(git -C "$core_path" status --porcelain --untracked-files=no)" ]; then
+    git -C "$core_path" pull --ff-only origin develop
+  else
+    echo "Not updating $core: not a clean develop checkout. Report it; do not reset or stash."
+  fi
   git -C "$core_path" status --short
   git -C "$core_path" remote -v
   git -C "$core_path" rev-parse HEAD
 done
 ```
 
-Verify the expected ohcnetwork remotes and record starting core revisions and status in `.agent/`
-for comparison at the end. Preserve existing repositories, branches and modifications on reruns;
-do not pull, reset or replace them. Core updates are separate maintenance. Never reuse another
+Verify the expected ohcnetwork remotes and record the starting core revisions (after the update)
+and status in `.agent/` for comparison at the end. Preserve other branches and local modifications:
+never reset, stash, rebase or replace them. A core that could not be fast-forwarded is reported as
+not on latest. After an update, the `migrate` and dependency-install steps below bring the stack in
+line with the new core. Keep core at its starting revision for the rest of the task. Never reuse another
 workspace's checkouts or symlink to them. Core and plugins must not appear as gitlinks in the
 scaffold index. If migrating an older submodule layout, preserve its Git metadata and working
 tree before removing submodule registration; do not delete or reclone existing work.
@@ -133,7 +143,8 @@ or silently select another port. To reassign, stop this workspace, edit `care-sc
 rerun the helper and refresh external plugin/host configuration. If `.agent/stack.env` exists,
 the helper migrates it; if both old and new files exist, resolve the duplicate explicitly.
 
-**Check:** each core resolves to its own Git root and its initial revision/status is recorded.
+**Check:** each core resolves to its own Git root, is at the latest `origin/develop` (or is reported
+as not updated, with the reason), and its starting revision/status is recorded.
 Both core directories are ignored by the scaffold; no tracked core files were changed by setup.
 Inspect core Compose files for fixed names, external resources or mounts that escape isolation;
 adapt only the external override if needed, and report a scaffold issue.
@@ -377,6 +388,7 @@ before remote publication. Scaffold issue fixes belong in a separate scaffold PR
 ## Final report
 
 Report plugin paths and remote URLs (or pending publication), functionality and verification,
-API routes and extension points, unchanged core revisions, saved ports and exact restart commands
+API routes and extension points, the core revisions built against (and whether each was latest),
+saved ports and exact restart commands
 (`.agent/compose.sh`, `.agent/frontend.sh`, plugin `npm run dev`), and scaffold issue/PR links.
 Call out unsupported features and any verification or publication still pending.

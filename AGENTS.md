@@ -11,8 +11,11 @@ repositories; keep reusable tooling and guidance in the scaffold.
 ## Repository boundaries
 
 - `care/` and `care_fe/` are independent, ignored Git checkouts used as **read-only core
-  dependencies**, not submodules. Clone them only if absent; preserve existing repositories and
-  revisions on reruns. Do not update core as part of plugin development.
+  dependencies**, not submodules. **Always build on the latest core:** clone if absent, otherwise
+  fast-forward each checkout to the latest `origin/develop` at the start of setup or a new plugin
+  task (`git pull --ff-only`). Never reset, stash or discard: if a checkout is on another branch
+  or has local changes, leave it untouched and report it. Once work starts, keep core at that
+  revision until the task ends.
 - Generated `care/care_<name>/` and `care_<name>_fe/` are independent Git repositories from
   creation, inside this checkout. No separate parent or sibling workspace is required. Run Git
   commands in the intended repository; never stage these repositories in the scaffold or core.
