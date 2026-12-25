@@ -65,6 +65,9 @@ with tempfile.TemporaryDirectory(prefix="care scaffold test ") as temporary:
         config = (frontend / "vite.config.ts").read_text()
         ports.append(int(re.search(r"port:\s*(\d+)", config)[1]))
         assert "strictPort: true" in config and 'host: "127.0.0.1"' in config
+        # Pages call useQuery under the host's QueryClientProvider, not one of their own.
+        shared = json.loads(re.search(r"shared:\s*(\[.*?\])", config, re.S)[1])
+        assert "@tanstack/react-query" in shared, f"not shared with the host: {shared}"
         for path in (output / "care" / f"care_{name}", frontend):
             assert (path / ".git").is_dir()
             assert Path(git(path, "rev-parse", "--show-toplevel")).resolve() == path.resolve()

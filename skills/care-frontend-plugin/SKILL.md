@@ -38,7 +38,7 @@ export default defineConfig({
       name: "care_connect",                       // internal federation name
       filename: "remoteEntry.js",
       exposes: { "./manifest": "./src/manifest.tsx" },   // the ONLY export
-      shared: ["react", "react-dom", "react-i18next"],
+      shared: ["react", "react-dom", "react-i18next", "@tanstack/react-query"],
     }),
     tailwindcss(),
     react(),
@@ -187,8 +187,9 @@ async function request<T>(endpoint: string, method = "GET", body?, queryParams?)
 }
 ```
 
-Use `@tanstack/react-query` on top for caching. Do **not** import the host's `query`/`mutate`
-helpers — they are not exposed across federation.
+Use `@tanstack/react-query` on top for caching. Keep it in the federation `shared` list: `useQuery`
+then uses the host's `QueryClient`, and the plugin needs no provider of its own. Do **not** import
+the host's `query`/`mutate` helpers — they are not exposed across federation.
 
 See `care-auth-contexts` for the `/otp` prefix logic on the patient portal.
 

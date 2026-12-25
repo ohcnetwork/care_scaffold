@@ -12,7 +12,9 @@ export default defineConfig({
       // `./manifest` is the ONLY thing the host can import. It is also the only
       // guaranteed load-time hook for side-effectful registrations.
       exposes: { "./manifest": "./src/manifest.tsx" },
-      shared: ["react", "react-dom", "react-i18next"],
+      // Context lives in the module instance: without sharing @tanstack/react-query,
+      // `useQuery` cannot see the host's QueryClientProvider.
+      shared: ["react", "react-dom", "react-i18next", "@tanstack/react-query"],
     }),
     tailwindcss(),
     react(),
