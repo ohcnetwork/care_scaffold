@@ -16,7 +16,7 @@ will silently do nothing in the patient portal.
 | Login | username + password (+ 2FA) | phone number + OTP |
 | Token storage key | `localStorage.care_access_token` (raw JWT string) | `localStorage.care_patient_token` (**JSON object**, token at `.token`) |
 | JWT type | standard access token | `patient_login` |
-| Router | `AppRouter` | `PatientRouter` |
+| Route area | signed-in `_app` | `_patient` |
 | Identity | a `User` row, with roles/permissions | a **phone number** — possibly several patients |
 | Scoping | facility / organization / role permissions | everything filtered by that phone number |
 
@@ -57,7 +57,10 @@ Both are available. Use them for different things:
 
 The context is reactive and correct across tab-sync and token refresh, so anything **rendered** should read it. The API client is not a component and must not depend on React, so it reads `localStorage` directly. Never cache the token in module scope — it is refreshed every few minutes.
 
-The context only exists in the **staff** shell. In the patient portal `window.AuthUserContext` yields no user; identify the caller from the OTP-scoped API responses instead.
+The shared provider wraps staff, patient, and public routes. The context exposes
+`patientLogin` and `patientToken` as well as the staff `user`. A patient session does not
+imply a staff `User`; use OTP-scoped API responses to read the patient records available in that
+session.
 
 ## The `/otp` route-prefix convention
 
@@ -111,9 +114,15 @@ Use CARE's OTP authentication + permission classes and scope on the phone number
 token — never on a client-supplied identifier:
 
 ```python
+from config.patient_otp_authentication import (
+    JWTTokenPatientAuthentication,
+    OTPAuthenticatedPermission,
+)
+
+
 class OTPTeleSessionViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet):
-    authentication_classes = [MiddlewareAuthentication]     # OTP/patient-login auth
-    permission_classes = [IsAuthenticated]
+    authentication_classes = [JWTTokenPatientAuthentication]
+    permission_classes = [OTPAuthenticatedPermission]
     filterset_fields = ["booking"]        # NOTE: no `facility` field here — see gotcha below
 
     def get_queryset(self):
@@ -147,11 +156,13 @@ Conversely, patient (OTP) calls **must not** pass `facility` — the OTP filters
 field and it is meaningless there. Strip it in the client, as shown above.
 
 ## Which shell am I in?
-- `AppShellOverlay` is mounted only in `AppRouter` (staff). It never renders in the patient
-  portal — useful when you want a global banner that must not leak to patients.
-- Patient-facing extension points are `AppointmentCardActions` and
-  `AppointmentSlotGroupHeader` (the `PublicAppointments/Schedule.tsx` render site).
-- Plugin `routes` are injected into the **staff** router. Verify the checked-out host's existing
+- `GlobalMount` lives in the shared router root. If a global widget is
+  staff-only, render it only after the shared context has a staff `user`. The server
+  still enforces access; UI visibility is not an authorization check.
+- Patient-facing slots include `PatientPortalHomeSections` and
+  `PatientPortalAppointmentActions`; see the checked-out render sites in the
+  [extension-point catalog](../care-extension-points/SKILL.md#patient-portal-and-appointments).
+- Plugin `routes` are attached under the **signed-in** `_app` layout. Verify the checked-out host's existing
   patient-facing extension points before promising a patient-portal page. If they cannot support
   the requirement, file a `care_scaffold` issue with the missing capability and inspected paths,
   then use a supported surface or defer that feature. Do not change either core checkout.

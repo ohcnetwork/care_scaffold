@@ -18,14 +18,15 @@ This catalog is a reference snapshot. Names, props and render sites are defined 
 `care_fe/src/pluginTypes.ts` (`SupportedPluginComponents`) and its host components. Inspect those
 files read-only to verify availability; a catalog entry does not guarantee support in that revision.
 
-### Appointments & scheduling
+### Patient portal and appointments
 
 | Name | Props | Renders in |
 | --- | --- | --- |
-| `AppointmentActions` | `appointment: AppointmentRead`, `facilityId`, `className?` | `pages/Appointments/AppointmentDetail.tsx` — staff quick-actions grid |
-| `AppointmentCardActions` | `appointment: Appointment \| PublicAppointment`, `patientId`, `className?` | `pages/Appointments/BookAppointment/BookingsList.tsx`, `pages/Patient/index.tsx` — patient-facing booking cards |
-| `ScheduleAvailabilityActions` | `availability`, `scheduleId`, `facilityId`, `resourceType`, `resourceId` | `pages/Scheduling/components/EditScheduleTemplateSheet.tsx` — availability editor |
-| `AppointmentSlotGroupHeader` | `availability: TokenSlot["availability"]`, `className?` | `pages/Appointments/BookAppointment/AppointmentSlotPicker.tsx` **and** `pages/PublicAppointments/Schedule.tsx` — verify both render sites; staff support alone does not establish patient support |
+| `PatientPortalHomeSections` | `patient: PublicPatientRead` | `pages/Patient/index.tsx`, after a patient is selected |
+| `PatientPortalAppointmentActions` | `appointment: PublicAppointment` | `pages/Patient/appointment.tsx`, on the appointment detail page |
+
+The staff appointment quick-actions component is not a plugin slot. Do not infer a slot
+from the name of a local component. Check the host's actual render site and props.
 
 ### Patient
 
@@ -46,24 +47,26 @@ files read-only to verify availability; a catalog entry does not guarantee suppo
 | `EncounterOverviewTop` | `encounter`, `patientId`, `encounterId` | `pages/Encounters/tabs/overview.tsx` |
 | `PatientInfoCardQuickActions` | `encounter`, `className?` | `pages/Encounters/EncounterShow.tsx` |
 | `PatientInfoCardMarkAsComplete` | `encounter` | `pages/Encounters/MarkEncounterAsCompletedDialog.tsx` |
-| `NoteMessageInput` | `message`, `setMessage` | `components/Notes/NoteManager.tsx` |
+| `NoteMessageInput` | `message`, `setMessage` | `components/Notes/NoteThreadConversation.tsx` |
 
 ### Facility, orders, billing, labs
 
 | Name | Props | Renders in |
 | --- | --- | --- |
-| `FacilityHomeActions` | `facility: FacilityRead`, `className?` | `components/Facility/FacilityHome.tsx` |
+| `FacilityHomeActions` | `facility: FacilityRead`, `className?` | `components/Facility/FacilityHomeActions.tsx` |
+| `SupplyDeliveryFormActions` | `facilityId`, `deliveryOrderId`, `form` | `.../externalSupply/deliveryOrder/AddSupplyDeliveryForm.tsx` |
 | `DeliveryOrderActions` | `facilityId`, `locationId` | `.../externalSupply/deliveryOrder/DeliveryOrderList.tsx` |
 | `InvoiceRecordPaymentOptions` | `facilityId`, `invoice: InvoiceRead` | `pages/Facility/billing/invoice/InvoiceShow.tsx` |
-| `ServiceRequestAction` | `serviceRequestId` | `.../serviceRequests/components/DiagnosticReportForm.tsx` |
-| `DiagnosticReportOverride` | observation definitions + change handlers | same file |
+| `ServiceRequestAction` | `serviceRequestId` | `.../serviceRequests/components/DiagnosticReportItem.tsx and CreateDiagnosticReportForm.tsx` |
+| `DiagnosticReportOverride` | observation definitions + change handlers | `.../serviceRequests/components/DiagnosticReportItem.tsx` |
 
 ### Global / misc
 
 | Name | Props | Renders in |
 | --- | --- | --- |
-| `AppShellOverlay` | `{ className?: string }` | `src/Routers/AppRouter.tsx` (inside `PermissionProvider`, after `</main>`) — mounted once for the **staff shell only**, so it never leaks into the patient portal. Use for global banners, floating call bars, toasts. |
-| `Scribe` | `formState`, `setFormState` | `components/Questionnaire/QuestionnaireForm.tsx` |
+| `GlobalMount` | no props | `src/routes/__root.tsx`; shared across router areas, not staff-only |
+| `Scribe` | `actions`, `invoke` | `components/QuestionnaireV2/fill/FillPageBody.tsx` |
+| `UserProfileSections` | `user`, `isOwnProfile`, `className?` | `components/Users/UserSummary.tsx` |
 | `DoctorConnectButtons` | `user: UserReadMinimal` | legacy, via `manifest.extends` |
 
 ### Non-component surfaces (also zero core diff)
@@ -81,11 +84,16 @@ files read-only to verify availability; a catalog entry does not guarantee suppo
 
 1. **Can it be its own page?** → `routes` + a nav item. Done, no core diff.
 2. **Does it belong next to an existing object?** → find that object's page in the table above.
-3. **Is it global/ambient?** → `AppShellOverlay`.
+3. **Is it global/ambient?** → `GlobalMount`; explicitly gate session-specific UI.
 4. **Does it need to *replace* core UI rather than sit beside it?** → `overrides`.
 5. **None of the above?** → report the blocker below and defer the affected feature.
 
 ## Overrides
+
+The host registers overrideable components at build time. Set
+`REACT_MFE_REGISTERED_COMPONENTS` in the host environment to the comma-separated component
+keys you need. An unset or empty value registers none. Restart the dev server or rebuild the
+host after changing the list, and verify that the target component is registered in your revision.
 
 ```ts
 overrides: [
@@ -100,7 +108,10 @@ overrides: [
 ```
 
 `PluginEngine` calls `addOverride(...)` for each and cleans up on unmount. Use sparingly: an
-override silently changes core behaviour for every user of the deployment.
+override changes core behaviour wherever its condition matches. The host injects `__base`, the
+original component, when it selects an override. A wrapper can render that component with the
+original props instead of copying the page or importing the registered wrapper again. Keep the
+base component's existing behavior and verify the wrapper in its actual host route.
 
 ## Implementing an existing extension point
 
@@ -108,7 +119,7 @@ Use a **structural mirror** of the checked-out host's props in the plugin; do no
 across the federation boundary. Register the implementation in your plugin's manifest:
 
 ```tsx
-AppointmentSlotGroupHeader: lazy(() => import("./components/AppointmentSlotGroupHeader")),
+PatientPortalAppointmentActions: lazy(() => import("./components/PatientPortalAppointmentActions")),
 ```
 
 ### Props-less extension points
