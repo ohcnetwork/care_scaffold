@@ -35,8 +35,9 @@ webhook-only integration needs no frontend.
 Need to store new data?
 ├─ Is it a new domain concept (a call session, a lab order, a transcript)?
 │  └─ YES → new model in the plugin. Reference core models by FK; core never references you.
-└─ Is it an attribute of an existing core record (a flag on an availability, a tag)?
-   └─ YES → write into the core model's `meta` JSONField. NO core migration. NO new column.
+└─ Is it an attribute of an existing core record?
+   ├─ The resource and its API support extensions → register a PlugExtension.
+   └─ Otherwise → use namespaced meta if the resource exposes it; if not, report the gap.
 
 Need to react to something happening in core?
 ├─ Django `post_save` / `pre_delete` signal on the core model, registered in your AppConfig.ready()
@@ -63,10 +64,18 @@ Need to talk to a third-party service (video, LLM, SMS, payments)?
    → care-third-party-services
 ```
 
-## The `meta` JSONField pattern
+## Typed resource extensions
 
-Core models (`Availability`, `Device`, `Facility`, …) carry a `meta` JSONField precisely so plugins
-can annotate them. This is the single highest-leverage technique for keeping the core diff at zero.
+Prefer a registered `PlugExtension` for attributes of an existing record when the core resource's
+API accepts and returns `extensions`. Start with `ExtensionResource` in
+`care/emr/extensions/base.py`, then check the target endpoint's resource spec. The enum alone
+does not guarantee support in every endpoint or frontend view. See the
+[backend registration example](../care-backend-plugin/SKILL.md#typed-resource-extensions).
+
+## The `meta` JSONField fallback
+
+If a resource does not support typed extensions but exposes `meta`, use a namespaced `meta` key.
+For example, an availability record can store a plugin flag without a core migration.
 
 ```python
 # Read
@@ -99,7 +108,7 @@ Registered from `AppConfig.ready()`. Core ships unchanged.
 
 ## When core cannot support the feature
 
-First check existing extension points, routes, overrides, `meta` fields and signals. If none fits,
+First check existing extension points, routes, overrides, resource extensions, `meta` fields and signals. If none fits,
 record the exact missing interface and checked-out core revision in a `care_scaffold` issue, following
 `AGENTS.md`. Use a supported plugin design or leave that feature blocked. A missing core field,
 incorrect core type or absent UI hook does not authorize a core edit.

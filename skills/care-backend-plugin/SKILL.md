@@ -154,6 +154,55 @@ Raise DRF exceptions and let them serialise — the frontend's `readErrorMessage
 
 Do not invent a custom error envelope.
 
+## Typed resource extensions
+
+When a resource's API supports `extensions`, register a plugin-owned name for that resource.
+For example, this extension stores a boolean preference on a patient without changing the model.
+
+```python
+# care_connect/extensions.py
+from jsonschema import validate
+
+from care.emr.extensions.base import ExtensionResource, PlugExtension
+
+
+class ContactPreference(PlugExtension):
+    resource_type = ExtensionResource.patient
+    extension_name = "care_connect_contact_preference"
+    extension_version = "1"
+    write_schema = {
+        "type": "object",
+        "properties": {"prefers_callback": {"type": "boolean", "title": "Prefers callback"}},
+        "required": ["prefers_callback"],
+        "additionalProperties": False,
+    }
+    read_schema = write_schema
+    retrieve_schema = write_schema
+
+    def validate(self, data, resource=None):
+        validate(data, self.write_schema)
+```
+
+Add this registration to the plugin's existing `AppConfig.ready()`, alongside any signal setup:
+
+```python
+# Inside CareConnectConfig
+def ready(self):
+    from care.emr.registries.extensions.registry import ExtensionRegistry
+
+    from care_connect.extensions import ContactPreference
+
+    ExtensionRegistry.register(ContactPreference())
+```
+
+Send values as `{"extensions": {"care_connect_contact_preference": {"prefers_callback": true}}}`
+on a supporting write endpoint. Unregistered names are skipped by the extension validation helper;
+register before sending data, and verify the name and schemas at `GET /api/v1/extensions/`.
+`PlugExtension` does not validate against `write_schema` by itself. Its default list and retrieve
+hooks pass the stored value through; override them only to customize the response. The schema
+discovery endpoint publishes metadata; CARE FE only renders fields on screens wired to consume
+the relevant resource's schemas.
+
 ## Serializers — the `meta` write_only trap
 
 If you expose a flag that lives inside a core model's `meta` JSONField and **not** on the model,
