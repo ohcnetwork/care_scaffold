@@ -13,6 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATES="$SCRIPT_DIR/../templates"
 
 NAME=""
+SIDE="both"
 TITLE=""
 DESCRIPTION=""
 OUT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -26,13 +27,16 @@ Usage: new-plugin.sh --name <short-name> [options]
   --name         Short lowercase plugin name, e.g. "connect"  (required)
   --title        Human readable title       [default: "Care <Name>"]
   --description  One-line description       [default: "<Title> plugin for CARE"]
+  --backend-only Generate just the Django repository
+  --frontend-only Generate just the Vite repository
   --out          Workspace root             [default: this scaffold checkout]
   --port         Frontend preview port      [default: workspace config, then available port]
   --api-url      Standalone backend URL     [default: workspace config, then http://127.0.0.1:9000]
 
 Creates independent Git repositories at <out>/care/care_<name> (Django) and
 <out>/care_<name>_fe (Vite), with no commits or remotes. Existing plugin
-repositories are preserved on reruns. <out>/care must already be a Git checkout.
+repositories are preserved on reruns. Backend generation requires a Git checkout
+at <out>/care. Unselected repositories are left untouched.
 Excludes the backend plugin through care's local Git info/exclude file.
 Reads <out>/care-scaffold.env when present. CLI options override its defaults.
 EOF
@@ -44,6 +48,9 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 && -n "$2" ]] || { echo "error: $1 requires a value" >&2; exit 1; } ;;
   esac
   case "$1" in
+    --backend-only|--frontend-only)
+      [[ "$SIDE" == both ]] || { echo "error: choose only one plugin side" >&2; exit 1; }
+      SIDE="$1"; shift ;;
     --name)        NAME="$2"; shift 2 ;;
     --title)       TITLE="$2"; shift 2 ;;
     --description) DESCRIPTION="$2"; shift 2 ;;
@@ -92,11 +99,18 @@ require_git_root() {
   }
 }
 
-require_git_root "$CARE"
+ROOTS=()
+if [[ "$SIDE" != --frontend-only ]]; then
+  require_git_root "$CARE"
+  ROOTS+=("$BE_OUT")
+fi
+if [[ "$SIDE" != --backend-only ]]; then
+  ROOTS+=("$FE_OUT")
+fi
 NEW_ROOTS=()
 BE_NEW=""
 FE_NEW=""
-for d in "$BE_OUT" "$FE_OUT"; do
+for d in "${ROOTS[@]}"; do
   if [[ -e "$d" || -L "$d" ]]; then
     require_git_root "$d"
     echo "Preserving existing plugin repository: $d"
@@ -207,17 +221,19 @@ PORT="${SETTINGS%%$'\n'*}"
 API_URL="${SETTINGS#*$'\n'}"
 fi
 
-# This is local Git metadata, never a tracked edit to the core checkout. Resolve
-# through Git so separate gitdirs and linked worktrees also use their own exclude.
-EXCLUDE="$(git -C "$CARE" rev-parse --git-path info/exclude)"
-[[ "$EXCLUDE" == /* ]] || EXCLUDE="$CARE/$EXCLUDE"
-mkdir -p "$(dirname "$EXCLUDE")"
-if ! grep -Fqx "/$PLUGIN_SNAKE/" "$EXCLUDE" 2>/dev/null; then
-  printf '\n/%s/\n' "$PLUGIN_SNAKE" >> "$EXCLUDE"
+if [[ "$SIDE" != --frontend-only ]]; then
+  # This is local Git metadata, never a tracked edit to the core checkout. Resolve
+  # through Git so separate gitdirs and linked worktrees also use their own exclude.
+  EXCLUDE="$(git -C "$CARE" rev-parse --git-path info/exclude)"
+  [[ "$EXCLUDE" == /* ]] || EXCLUDE="$CARE/$EXCLUDE"
+  mkdir -p "$(dirname "$EXCLUDE")"
+  if ! grep -Fqx "/$PLUGIN_SNAKE/" "$EXCLUDE" 2>/dev/null; then
+    printf '\n/%s/\n' "$PLUGIN_SNAKE" >> "$EXCLUDE"
+  fi
 fi
 
 if [[ ${#NEW_ROOTS[@]} -eq 0 ]]; then
-  echo "Both plugin repositories already exist; no template or configuration files changed."
+  echo "Requested repositories already exist. No template or configuration files changed."
   exit 0
 fi
 
@@ -274,20 +290,11 @@ if [[ -n "$FE_NEW" ]]; then
   echo "Standalone API: $API_URL"
 fi
 
-cat <<EOF
-
-Next:
-  Load the stack configured by bootstrap.prompt.md:
-
-       source "\$WORKSPACE/care-scaffold.env"
-
-  1. Follow bootstrap.prompt.md Phase 6 to mount the backend repository using
-     .agent/plugin.compose.yaml and register it through ADDITIONAL_PLUGS.
-     Keep both plugins in their own repositories at the paths above. Do not add
-     them as scaffold submodules or edit tracked files in either core checkout.
-
-  2. Follow bootstrap.prompt.md section 6.2 to enable the frontend through the host
-     process environment using the port in "$FE_OUT/vite.config.ts".
-
-  3. cd "$FE_OUT" && npm install && npm run dev
-EOF
+echo "Follow bootstrap.prompt.md Phase 6 to register the plugin outside core."
+if [[ "$SIDE" != --frontend-only ]]; then
+  echo "Mount the backend in both services using .agent/plugin.compose.yaml (section 6.1)."
+fi
+if [[ "$SIDE" != --backend-only ]]; then
+  echo "Enable the frontend via the host process environment (section 6.2)."
+  printf '  cd %q && npm install && npm run dev\n' "$FE_OUT"
+fi

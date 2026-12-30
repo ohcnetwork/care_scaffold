@@ -329,7 +329,9 @@ volumes:
             self.assertIsNotNone(example, "Bootstrap must include its external backend Compose example")
             stack_dir = workspace / ".agent"
             plugin = backend.resolve() / "care_connect"
-            plugin.mkdir()
+            package = plugin / "care_connect"
+            package.mkdir(parents=True)
+            (package / "__init__.py").touch()
             (stack_dir / "paths.env").write_text(f"PLUGIN_BE='{plugin}'\n")
             (stack_dir / "plugin.compose.yaml").write_text(example[1] + "\n")
             core_files = {path: path.read_bytes() for path in backend.glob("docker-compose*.yaml")}
@@ -348,6 +350,18 @@ volumes:
                 mounts = {volume["target"]: volume for volume in settings["volumes"]}
                 self.assertEqual(mounts["/app"]["source"].replace("$$", "$"), str(backend.resolve()))
                 self.assertEqual(mounts["/plugins/care_connect"]["source"].replace("$$", "$"), str(plugin.resolve()))
+                # Reproduce Python starting in /app next to the namespace
+                # directory. Translate the rendered container path to its bind
+                # source. Missing/incorrect PYTHONPATH would import the outer dir.
+                pythonpath = settings["environment"]["PYTHONPATH"]
+                self.assertEqual(pythonpath, "/plugins/care_connect")
+                source = mounts[pythonpath]["source"].replace("$$", "$")
+                result = subprocess.run(
+                    [sys.executable, "-S", "-c", "import care_connect; print(care_connect.__file__)"],
+                    cwd=backend, env={**os.environ, "PYTHONPATH": source},
+                    check=True, capture_output=True, text=True,
+                )
+                self.assertEqual(result.stdout.strip(), str(package / "__init__.py"), service)
                 self.assertEqual(mounts["/plugins/care_connect"]["type"], "bind")
                 self.assertFalse(mounts["/plugins/care_connect"].get("bind", {}).get("create_host_path", False))
                 self.assertEqual(settings["environment"]["BUCKET_EXTERNAL_ENDPOINT"],

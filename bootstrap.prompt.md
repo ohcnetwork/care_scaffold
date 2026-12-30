@@ -64,7 +64,8 @@ plugin repositories and creates only missing sides.
 
 ## Phase 1 — Independent core checkouts and isolated configuration
 
-Requires Git, Python 3 and Docker Compose **2.24.4+** (`!override` replaces upstream port lists).
+Requires Git, Python 3.9+ for the scripts, Node.js 24 with npm for the frontend and
+Docker Compose **2.24.4+** (`!override` replaces upstream port lists).
 If starting without a scaffold checkout, clone it first:
 
 ```bash
@@ -79,19 +80,24 @@ the exact Git root, not a directory that resolves to the scaffold repository:
 for core in care care_fe; do
   core_path="$WORKSPACE/$core"
   if [ ! -e "$core_path" ] && [ ! -L "$core_path" ]; then
-    git clone "https://github.com/ohcnetwork/$core.git" "$core_path"
+    git clone --branch develop "https://github.com/ohcnetwork/$core.git" "$core_path"
   fi
   [ ! -L "$core_path" ] || { echo "Refusing symlinked core: $core_path"; exit 1; }
   [ "$(git -C "$core_path" rev-parse --show-toplevel)" = "$core_path" ] || exit 1
-  # Latest core, without touching local work: only a clean develop checkout is fast-forwarded.
+  case "$(git -C "$core_path" remote get-url origin)" in
+    "https://github.com/ohcnetwork/$core"|"https://github.com/ohcnetwork/$core.git"|"git@github.com:ohcnetwork/$core.git") ;;
+    *) echo "Unexpected origin for $core. Verify this checkout before updating it."; exit 1 ;;
+  esac
+  # Fast-forward only a clean develop checkout.
   if [ "$(git -C "$core_path" branch --show-current)" = develop ] &&
-     [ -z "$(git -C "$core_path" status --porcelain --untracked-files=no)" ]; then
-    git -C "$core_path" pull --ff-only origin develop
+     [ -z "$(git -C "$core_path" status --porcelain)" ]; then
+    git -C "$core_path" pull --ff-only origin develop || exit 1
+    [ "$(git -C "$core_path" rev-parse HEAD)" = "$(git -C "$core_path" rev-parse FETCH_HEAD)" ] ||
+      echo "$core has local commits. Preserve and report them."
   else
     echo "Not updating $core: not a clean develop checkout. Report it; do not reset or stash."
   fi
   git -C "$core_path" status --short
-  git -C "$core_path" remote -v
   git -C "$core_path" rev-parse HEAD
 done
 ```
@@ -219,15 +225,14 @@ Keep the source `skills/` and `templates/` tracked; do not edit generated copies
 
 ## Phase 5 — Create independent plugin repositories
 
-For example (substitute the agreed plugin name and title):
+For a two-sided plugin, substitute the agreed name and title in this example. For one side,
+add `--backend-only` or `--frontend-only` and skip setup and checks for the unused plugin side.
 
 ```bash
 "$WORKSPACE/scripts/new-plugin.sh" \
   --name connect \
   --title "Care Connect" \
-  --description "Teleconsultation for CARE" \
-  --port "$PLUGIN_PORT" \
-  --api-url "$CARE_API_URL"
+  --description "Teleconsultation for CARE"
 ```
 
 The generator defaults to this scaffold checkout, regardless of the current directory. It creates
@@ -239,8 +244,8 @@ Reruns leave existing plugin repositories intact, including their history, remot
 configuration, and create only missing sides. An existing directory without its own Git root is
 rejected. The generator adds `/care_connect/` to core's local `.git/info/exclude` without editing
 tracked core files. The scaffold's root-anchored `/care/` and `/care_*/` rules ignore both plugin
-paths. If only one side is needed, remove only a newly generated unused side before feature work;
-never delete an existing plugin repository on a rerun.
+paths. The generator reads the saved workspace port and API URL. Omit `--port` when adding
+another plugin so it can choose a distinct port. Leave any existing repository untouched.
 
 Record absolute `PLUGIN_BE` and `PLUGIN_FE` paths as shell-quoted assignments in
 `$WORKSPACE/.agent/paths.env`. Keep core paths and ports only in `care-scaffold.env`; source both
@@ -274,6 +279,7 @@ services:
       args:
         ADDITIONAL_PLUGS: ""
     environment: &plugin_environment
+      PYTHONPATH: /plugins/care_connect
       ADDITIONAL_PLUGS: >-
         [{"name":"care_connect","package_name":"/plugins/care_connect","version":"","configs":{"CONNECT_ENABLED":true}}]
     volumes:
@@ -302,7 +308,14 @@ This uses the unmodified core Dockerfile and mounts the independent plugin outsi
 The empty **build** argument prevents Docker from trying to install an unpublished host path
 while building. The **runtime** environment registers the mounted plugin; both entrypoints
 install it in editable mode on every container start. Core's `install_plugins.py` by itself
-performs an ordinary installation, not an editable one.
+performs an ordinary installation.
+
+Keep `PYTHONPATH` in the shared environment for **both** services. From `/app`, Python can
+resolve the outer repository at `/app/care_connect` as a namespace package before the editable
+finder runs. Putting the mounted repository root on the import path makes its inner package
+visible. For multiple plugins, include each container repository root separated by `:`.
+The core Dockerfile copies the backend build context, which includes the nested plugin.
+Keep local secrets in the scaffold's ignored `.agent/` directory outside that context.
 
 ```bash
 "$WORKSPACE/.agent/compose.sh" config
@@ -315,9 +328,22 @@ Verify the mount, runtime registration and entrypoints in **both** services. Nev
 core files. Celery's core watcher watches `/app`, so restart this workspace's Celery after plugin
 source changes: `"$WORKSPACE/.agent/compose.sh" restart celery`.
 
-**Check:** import paths in both containers point to `/plugins/care_connect`; `pip show` reports
-an editable project location there; the plugin API is mounted. Keep generated migrations in the
-plugin repository. For a frontend-only plugin, skip this backend registration.
+**Check** the exact package in both services from the core working directory. A healthy backend
+or successful `pip show` alone can hide a namespace package with `__file__ == None`.
+
+```bash
+for service in backend celery; do
+  "$WORKSPACE/.agent/compose.sh" exec -T -w /app "$service" python -c '
+import care_connect
+assert care_connect.__file__ == "/plugins/care_connect/care_connect/__init__.py", care_connect.__file__
+' || exit 1
+  "$WORKSPACE/.agent/compose.sh" exec -T "$service" python -I -m pip show care_connect || exit 1
+done
+```
+
+Confirm the editable location is `/plugins/care_connect` and the authenticated plugin API
+responds. Keep generated migrations in the plugin repository. Skip backend registration for a
+frontend-only plugin.
 
 ### 6.2 Frontend
 
@@ -335,8 +361,11 @@ npm run dev
 Restart only the host through `.agent/frontend.sh` and hard-reload the browser after rebuilding
 the remote. The plugin uses a strict preview port; resolve conflicts without adopting other servers.
 
-**Check:** `http://localhost:$PLUGIN_PORT/assets/remoteEntry.js` is served, the browser reports no
-plugin-loading error, and `window.__CARE_PLUGIN_RUNTIME__.meta` contains the slug.
+**Check** the actual integration. Open `/connect` while signed in to CARE. Confirm that the
+manifest, lazy chunks and CSS load from the remote and the config request returns the expected
+boolean. Edit a visible string, wait for a successful rebuild and hard-reload. A successful
+`remoteEntry.js` request and the presence of metadata alone can mask a failed manifest load.
+Use the [verification guide](skills/care-plugin-verification/SKILL.md#fast-sanity-ladder) for details.
 
 ### 6.3 UI placement
 
@@ -349,7 +378,9 @@ fallback.
 
 Re-read `.agent/plugin-brief.md`. Keep all feature work in the selected plugin repositories:
 
-1. Models and migrations; reuse existing core `meta` fields and signals when appropriate.
+1. For new records, use plugin models and migrations. For attributes of existing records, prefer
+   a registered `PlugExtension` on resources whose API supports it. Use namespaced `meta` as a
+   fallback only where supported. Register signals and extensions in the plugin's `ready()` hook.
 2. Serializers and viewsets, permission-scoped querysets, then URLs. Load `care-auth-contexts`.
 3. Verify the API with an authenticated request before writing React against it.
 4. Frontend types and API client, then components and manifest. Read `care-design-system` first.

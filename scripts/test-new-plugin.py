@@ -67,7 +67,9 @@ with tempfile.TemporaryDirectory(prefix="care scaffold test ") as temporary:
         assert "strictPort: true" in config and 'host: "127.0.0.1"' in config
         # Pages call useQuery under the host's QueryClientProvider, not one of their own.
         shared = json.loads(re.search(r"shared:\s*(\[.*?\])", config, re.S)[1])
-        assert "@tanstack/react-query" in shared, f"not shared with the host: {shared}"
+        for dependency in ("@tanstack/react-query", "@tanstack/react-router"):
+            assert dependency in shared, f"not shared with the host: {shared}"
+            assert dependency in json.loads((frontend / "package.json").read_text())["dependencies"]
         for path in (output / "care" / f"care_{name}", frontend):
             assert (path / ".git").is_dir()
             assert Path(git(path, "rev-parse", "--show-toplevel")).resolve() == path.resolve()
@@ -225,6 +227,24 @@ export async function preview() {
         output / "care/care_first"
     ).resolve()
     assert exclude.read_bytes() == exclude_before
+
+    # Optional sides must not require or create the other repository.
+    single = temporary / "one side"
+    single.mkdir()
+    generate(single, "only_ui", "--frontend-only")
+    assert (single / "care_only_ui_fe/.git").is_dir()
+    assert not (single / "care").exists()
+    generate(single, "neither", "--frontend-only", "--backend-only", succeeds=False)
+    assert not (single / "care_neither_fe").exists()
+    only_api = workspace(temporary / "backend only")
+    generate(only_api, "only_api", "--backend-only")
+    assert (only_api / "care/care_only_api/.git").is_dir()
+    assert not (only_api / "care_only_api_fe").exists()
+    assert not git(only_api / "care", "status", "--porcelain")
+    # An unselected path may contain unrelated user files.
+    (only_api / "care_only_api_fe").mkdir()
+    generate(only_api, "only_api", "--backend-only")
+    assert not list((only_api / "care_only_api_fe").iterdir())
 
     # Run a copy of the real scaffold from elsewhere, without --out. Its own root
     # must remain the default, and root-anchored ignores must leave sources visible.
