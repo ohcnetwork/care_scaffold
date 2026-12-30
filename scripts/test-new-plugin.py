@@ -134,34 +134,68 @@ with tempfile.TemporaryDirectory(prefix="care scaffold test ") as temporary:
         result = generate(configured, "occupied_default", succeeds=False)
         assert "already in use" in result.stderr
 
-        # Exercise the actual dev runner without downloading Vite: preview's
-        # bind failure must reach npm, without leaving a watcher alive.
+        # Simulate Rollup's initial event sequence, including END after a failed
+        # build. A second build or preview would lose the original module graph.
         vite = frontend / "node_modules/vite"
         vite.mkdir(parents=True)
         (vite / "package.json").write_text(json.dumps({"type": "module", "exports": "./index.mjs"}))
         (vite / "index.mjs").write_text("""
+import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
+
 export async function build(options) {
-  if (options?.build?.watch) {
-    console.log("watch started");
-    setInterval(() => {}, 1000);
-  }
+  if (!options?.build?.watch) throw new Error("expected one watch build");
+  console.log("watch started");
+  const watcher = new EventEmitter();
+  const interval = setInterval(() => {}, 1000);
+  watcher.close = async () => {
+    console.log("watch closed");
+    clearInterval(interval);
+  };
+  setImmediate(() => {
+    watcher.emit("event", { code: "START" });
+    if (process.env.FAIL_BUILD) {
+      watcher.emit("event", { code: "ERROR", error: new Error("broken bundle") });
+    }
+    console.log("first END");
+    watcher.emit("event", { code: "END" });
+    setImmediate(() => watcher.emit("event", { code: "END" }));
+  });
+  return watcher;
 }
 export async function preview() {
-  return await new Promise((resolve, reject) => {
-    const server = createServer();
+  console.log("preview started");
+  const server = createServer();
+  await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(Number(process.env.TEST_PORT), "127.0.0.1", () => resolve(server));
+    server.listen(Number(process.env.TEST_PORT), "127.0.0.1", resolve);
   });
+  return {
+    printUrls() { setImmediate(() => process.kill(process.pid, "SIGTERM")); },
+    close() { console.log("preview closed"); server.close(); },
+  };
 }
 """)
-        result = subprocess.run(
-            ["node", "dev.mjs"], cwd=frontend,
-            env={**os.environ, "TEST_PORT": port},
-            capture_output=True, text=True, timeout=5,
-        )
-        assert result.returncode != 0 and "EADDRINUSE" in result.stderr
-        assert "watch started" not in result.stdout
+
+        def launch(**env):
+            return subprocess.run(
+                ["node", "dev.mjs"], cwd=frontend,
+                env={**os.environ, "TEST_PORT": "0", **env},
+                capture_output=True, text=True, timeout=5,
+            )
+
+        result = launch(TEST_PORT=port)
+        assert result.returncode != 0 and "EADDRINUSE" in result.stderr, result
+        assert "watch closed" in result.stdout
+
+    result = launch(FAIL_BUILD="1")
+    assert result.returncode != 0 and "broken bundle" in result.stderr, result
+    assert "watch closed" in result.stdout and "preview started" not in result.stdout
+    result = launch()
+    assert result.returncode == 0, result
+    assert result.stdout.splitlines() == [
+        "watch started", "first END", "preview started", "watch closed", "preview closed",
+    ], result
 
     # Reruns preserve edits, untracked files, commits, remotes, and every byte of
     # plugin Git metadata. Overrides only configure a newly generated frontend.
@@ -263,4 +297,4 @@ export async function preview() {
     assert "not a symlink" in result.stderr
     assert not (output / "care/care_linked").exists()
 
-print("Generator checks passed: default/overridden workspace, independent plugin roots, ignored generated files, trackable sources, local core excludes, preserved reruns, port configuration, URL escaping, occupied-port rejection, and dev startup failure.")
+print("Generator checks passed: default/overridden workspace, independent plugin roots, ignored generated files, trackable sources, local core excludes, preserved reruns, port configuration, URL escaping, occupied-port rejection, and dev watch startup, failure and shutdown.")
