@@ -1,29 +1,29 @@
-import { PlusIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ArrowRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import Page from "./Page";
 
-/**
- * Implements the `FacilityHomeActions` extension point.
- * Props mirror `care_fe/src/pluginTypes.ts` — only the fields used are declared.
- */
+/** The host renders this slot in the facility actions menu. */
 export default function FacilityHomeActions({
-  facility,
   className,
 }: {
-  facility: { id: string };
   className?: string;
 }) {
   const { t } = useTranslation();
 
   return (
     <Page>
-      <Button variant="primary" size="sm" className={className}>
-        <PlusIcon />
-        {t("__I18N_PREFIX__action_label")} ({facility.id.slice(0, 8)})
-      </Button>
+      <Link
+        to="/__PLUGIN_ROUTE__"
+        className={cn(buttonVariants({ variant: "ghost", size: "sm" }), className)}
+      >
+        {t("__I18N_PREFIX__action_label")}
+        <ArrowRightIcon aria-hidden="true" />
+      </Link>
     </Page>
   );
 }

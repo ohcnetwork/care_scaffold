@@ -1,241 +1,115 @@
 ---
 name: care-design-system
-description: How to make plugin UI look native to CARE — Tailwind v4 setup, the CARE colour palette and semantic tokens, shadcn/ui component installation and re-theming, the cn() helper, lucide icons, scoping utilities to the plugin container, the Radix portal escape problem, and cloning components from care_fe. Use whenever building or styling any plugin UI component.
+description: Match care_fe's CareUI components, semantic theme, typography, icons and Base UI primitives in a federated plugin. Covers Tailwind v4 scoping, portal targets and checking styles in the host. Use whenever building or styling plugin UI.
 ---
 
 # CARE Design System for Plugins
 
-A plugin renders **inside** the host's DOM but is built from a **separate** Tailwind pipeline. It
-inherits nothing automatically. If you run `npx shadcn add button` and ship it, you get a black
-`bg-neutral-900` button sitting next to CARE's green `bg-primary-700` ones, in the wrong font.
+A federated plugin compiles its own CSS but renders in the host document. Its elements inherit
+fonts and CSS variables from CARE. Its stylesheet can also change the surrounding application.
+Use the generated `Page` wrapper and scope styles to the plugin.
 
-This skill exists to prevent that.
+## Check the host first
 
-## What the host uses
+The following describes care_fe `b88e9ff9`. Inspect these files in the current checkout before
+adapting a component.
 
-| Concern | care_fe |
+| File in care_fe | What to check |
 | --- | --- |
-| CSS framework | Tailwind **v4**, hybrid: `@import "tailwindcss"` + `@config "../../tailwind.config.js"` |
-| Component library | **shadcn/ui**, style `new-york`, `baseColor: "gray"`, **`cssVariables: false`** |
-| Primitives | Radix UI |
-| Icons | **`lucide-react`** (use CAREUI icons only when explicitly asked) |
-| Font | **Figtree**, via `@fontsource/figtree` weights 300–900 |
-| Class merging | `cn()` = `twMerge(clsx(...))` from `@/lib/utils` |
-| Variants | `class-variance-authority` (`cva`) |
+| `components.json` | shadcn style `base-vega`, base color `neutral`, CSS variables enabled, Lucide and the `@careui` registry |
+| `src/style/index.css` | Tailwind v4, Figtree Variable and Geist Mono Variable |
+| `src/style/careui.css` | Semantic variables, dark mode, color scales and radii |
+| `src/components/ui/button.tsx` | Base UI primitive, responsive sizing, variants and focus styles |
+| `src/lib/utils.ts` | `cn(...inputs)` merges classes with `twMerge(clsx(inputs))` |
 
-### ⚠️ `cssVariables: false` is the key fact
+Older CARE plugins may hard-code the previous green and gray palette or import Radix
+components. Check the current token names and primitive APIs when reusing one.
 
-CARE does **not** use shadcn's `bg-background` / `bg-primary` CSS-variable theming. Components
-reference **literal Tailwind colour utilities** (`bg-gray-900`, `bg-primary-700`). Consequences:
+## Tailwind theme and scoping
 
-- You cannot re-theme by overriding a few `--background` variables. There are none.
-- Every component the shadcn CLI generates must have its colours **manually remapped** to CARE's
-  palette after installation.
-- Your plugin's `@theme` must define the same colour scales, or `bg-primary-700` won't compile.
-
-## The CARE palette
-
-Reproduce this in your plugin's CSS. `primary` is CARE green; `secondary` is a purple-tinted grey.
+Start with the generated `src/style/index.css`. Keep theme mappings inline so utilities resolve
+variables on the element where they are used. For example, extend the template with a card
+token pair when introducing cards.
 
 ```css
-@theme {
-  /* CARE primary — green */
-  --color-primary-50:  #ecfdf5;
-  --color-primary-100: #def7ec;
-  --color-primary-200: #bcf0da;
-  --color-primary-300: #84e1bc;
-  --color-primary-400: #31c48d;
-  --color-primary-500: #0d9f6e;
-  --color-primary-600: #057a55;
-  --color-primary-700: #046c4e;
-  --color-primary-800: #03543f;
-  --color-primary-900: #014737;
-  --color-primary:     #0d9f6e;
-
-  /* CARE secondary — purple-tinted greys */
-  --color-secondary-50:  #f9fafb;
-  --color-secondary-100: #fbfafc;
-  --color-secondary-200: #f7f5fa;
-  --color-secondary-300: #f1edf7;
-  --color-secondary-400: #dfdae8;
-  --color-secondary-500: #bfb8cc;
-  --color-secondary-600: #9187a1;
-  --color-secondary-700: #7d728f;
-  --color-secondary-800: #6a5f7a;
-  --color-secondary-900: #453c52;
-
-  /* Semantic aliases — these are what CARE actually uses for status colour */
-  --color-warning-500: var(--color-amber-500);   /* warning-*  → amber-*  */
-  --color-alert-500:   var(--color-violet-500);  /* alert-*    → violet-* */
-  --color-danger-500:  var(--color-red-500);     /* danger-*   → red-*    */
-  /* …repeat for 50–900 of each */
+@theme inline {
+  --color-card: var(--card, #fff);
+  --color-card-foreground: var(--card-foreground, #0a0a0a);
 }
 ```
 
-Other tokens: `--radius: 0.5rem`; body text colour `#453c52` (= `secondary-900`);
-headings `font-bold`.
+Use `bg-card text-card-foreground` together. The fallback values support standalone preview.
+The same pattern works for `--primary` / `--primary-foreground`, `--background` / `--foreground`,
+`--muted` / `--muted-foreground`, `--border` and `--ring`. Check the plugin has mappings for
+every semantic utility it uses. A variable defined in the host alone cannot generate a missing
+utility in the plugin build.
 
-**Do not re-import Figtree.** The host already loads it. Inherit it (see scoping, below) —
-re-importing duplicates a multi-hundred-kilobyte font download.
-
-## Scoping — plugin CSS must not leak
-
-Your bundle has `cssCodeSplit: false` and injects a single stylesheet into a page you don't own.
-Nest all Tailwind utilities under your plugin's container class:
-
-```css
-@layer theme, base, components, utilities;
-
-@import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/preflight.css" layer(base);
-
-@custom-variant dark (&:where(.dark, .dark *));
-
-@layer utilities {
-  .care-connect-container {
-    @tailwind utilities;      /* every utility, scoped to this class */
-  }
-}
-```
-
-and wrap every root you render:
+- Inherit host fonts, color scheme and `--radius`. Avoid adding global `:root`, `.dark`,
+  `body` or universal rules and avoid shipping a second global preflight reset.
+- Keep `@tailwind utilities` nested under the generated container class. Prefix any custom
+  selectors with the same class. Use plugin-specific names for global CSS identifiers such
+  as keyframes.
+- Wrap every route, slot, widget and override's new UI in the plugin's `Page`. It uses
+  `display: contents` so the wrapper does not introduce an extra layout box. Place utilities
+  on its children. Keep the original host component outside that scope in a wrapper override.
 
 ```tsx
-export default function Page({ children }: PropsWithChildren) {
+import type { PropsWithChildren } from "react";
+import Page from "@/components/Page";
+
+export default function PluginPanel({ children }: PropsWithChildren) {
   return (
-    <div className="care-connect-container" style={{ display: "contents" }}>
-      {children}
-    </div>
+    <Page>
+      <section className="rounded-md border border-border bg-background p-4 text-foreground">
+        {children}
+      </section>
+    </Page>
   );
 }
 ```
 
-`display: contents` keeps the wrapper out of the host's layout flow, so a scoped extension-point
-component still sits correctly inside the host's flex/grid.
+## Portals
 
-Wrap **every** entry point: each extension-point component *and* each route.
-
-## ⚠️ Radix portals escape the scope
-
-`Dialog`, `Popover`, `Select`, `DropdownMenu`, `Tooltip` render into `document.body` via a portal —
-**outside** `.care-connect-container`. Your scoped utilities do not apply, and the dialog renders
-unstyled.
-
-Fix: capture a ref to your container and pass it as the portal target.
+Dialogs, popovers, menus and tooltips often portal into `document.body`, outside the plugin
+container. The template's `Page` provides a ref to the scope. Pass it to the portal from a
+descendant of `Page`. For example, use this inside a Base UI `Dialog.Root`.
 
 ```tsx
-// hooks/useContainerRef.tsx
-const ContainerRefContext = createContext<React.RefObject<HTMLDivElement | null> | null>(null);
+import { Dialog } from "@base-ui/react/dialog";
+import type { PropsWithChildren } from "react";
+import { useContainerRef } from "@/hooks/useContainerRef";
 
-export const useContainerRef = () => {
-  const ctx = useContext(ContainerRefContext);
-  if (!ctx) throw new Error("useContainerRef must be used within a ContainerRefProvider");
-  return ctx;
-};
-```
-
-```tsx
-// components/ui/dialog.tsx — thread a `container` prop through
-<DialogPortal container={container}>…</DialogPortal>
-```
-
-```tsx
-const containerRef = useContainerRef();
-<DialogContent container={containerRef.current}>…</DialogContent>
-```
-
-Symptom if you skip this: the dialog works but is completely unstyled, or appears behind the host
-UI. It is not a z-index bug.
-
-## Installing shadcn components
-
-`components.json` for a plugin — mirror the host's `style` and `baseColor`, and use `lucide`:
-
-```json
-{
-  "$schema": "https://ui.shadcn.com/schema.json",
-  "style": "new-york",
-  "rsc": false,
-  "tsx": true,
-  "tailwind": {
-    "config": "",
-    "css": "src/style/index.css",
-    "baseColor": "gray",
-    "cssVariables": false,
-    "prefix": ""
-  },
-  "aliases": {
-    "components": "@/components",
-    "utils": "@/lib/utils",
-    "ui": "@/components/ui",
-    "lib": "@/lib",
-    "hooks": "@/hooks"
-  },
-  "iconLibrary": "lucide"
+export function ScopedDialogPortal({ children }: PropsWithChildren) {
+  const container = useContainerRef();
+  return <Dialog.Portal container={container}>{children}</Dialog.Portal>;
 }
 ```
 
-> Use `baseColor: "gray"` — the host's. `neutral` produces a subtly different grey that reads as
-> "not quite right" beside host UI. (`care_connect_fe` got this wrong; don't copy it.)
+For a copied dialog component, change the portal inside its content implementation to forward
+the container. Include a title and accessible close action. Test focus return, Escape handling,
+scrolling and clipping in the host. If an ancestor clips the overlay, a body portal containing
+its own scoped wrapper may be more appropriate.
 
-Then, after `npx shadcn@latest add <component>`:
+## Add or adapt components
 
-1. Remap colours to CARE's palette (`neutral-*` → `gray-*`, and buttons/CTAs → `primary-*`).
-2. Change the import to your `cn` location.
-3. Add a `container` prop if it portals.
+Work in the **plugin frontend repository**. Use the plugin's `components.json` and inspect the
+diff after adding a component with the shadcn CLI. Review new dependencies, imported styles,
+semantic token mappings and portal placement. For a manual copy, inspect host files read-only,
+copy only the necessary pieces and rewrite aliases to plugin-owned paths. Avoid core's
+`clone-component` command which targets `care_fe/apps/`.
 
-## Match the host's Button
+The template button implements a subset of host variants using `@base-ui/react/button`,
+`class-variance-authority` and the plugin's `cn` helper. CARE's `default` and `primary` actions
+use `bg-primary text-primary-foreground`. Preserve keyboard focus, disabled states, icon
+alignment and responsive touch target sizes. Use `lucide-react` and label icon-only buttons.
+Check supported props before copying a call site that uses the host's compatibility helpers.
 
-CARE's `Button` **defaults to `variant: "primary"` (green)**, whereas stock shadcn defaults to a
-black `default`. This single difference is the most visible mismatch. CARE also adds variants
-stock shadcn does not have:
+## Verify the federated build
 
-| Variant | Classes |
-| --- | --- |
-| `primary` *(default)* | `bg-primary-700 text-white shadow-sm hover:bg-primary-700/90` |
-| `outline_primary` | `border border-primary-700 text-primary-700 bg-white hover:bg-primary-700 hover:text-white` |
-| `primary_gradient` | `bg-linear-to-b from-primary-700 to-primary-800 hover:from-primary-800 hover:to-primary-900 text-white border border-primary-900 rounded-lg shadow-lg` |
-| `white` | `bg-white border border-secondary-400 text-gray-900 shadow-xs hover:bg-gray-100` |
-| `warning` | `bg-warning-100 text-warning-900 border border-warning-300` |
-| `alert` | `bg-alert-100 text-alert-900 border border-alert-300` |
-| `destructive` | `bg-red-500 text-gray-50 hover:bg-red-500/90` |
-
-Base classes: `font-semibold`, `rounded-md`, `text-sm`, `focus-visible:ring-1
-focus-visible:ring-gray-950`, `[&_svg]:size-4`.
-Sizes: `xs` h-6, `sm` h-8, `md`/`default` h-9, `lg` h-10, `icon` size-9.
-
-## Copying components from the host
-
-Inspect host components read-only and copy the pieces needed into the independent `$PLUGIN_FE`
-repository. Follow their local imports, rewrite aliases to plugin-owned paths, and add required
-dependencies to the plugin's `package.json`. Copies do not update automatically with the host.
-
-Do not use core's `clone-component` command in this workflow: its destination is `care_fe/apps/`.
-Do not create frontend plugin directories or symlinks inside `care_fe/`. Keep all copied components,
-adaptations and dependency changes in the plugin repository.
-
-## Icons
-
-Use `lucide-react`, at `size-4` inside buttons. `[&_svg]:size-4 [&_svg]:shrink-0` is already in
-the Button base classes, so don't set sizes manually there. Do not pull in `@radix-ui/react-icons`
-just for icons — it is a second icon set with a different visual weight.
-
-## Third-party CSS is a trap
-
-`cssCodeSplit: false` and the host does **not** auto-inject remote CSS. Any dependency that ships
-its own stylesheet (`import "some-lib/dist/styles.css"`) will render unstyled. Either restyle it
-with Tailwind or pick a headless alternative.
-
-## Checklist
-
-- [ ] `@theme` declares CARE's `primary`, `secondary`, `warning`, `alert`, `danger` scales.
-- [ ] `--radius: 0.5rem`.
-- [ ] Font inherited, not re-imported.
-- [ ] All utilities scoped under the plugin container class.
-- [ ] Every rendered root wrapped in the scoped container.
-- [ ] Portalled Radix components receive a `container` target.
-- [ ] `components.json` uses `baseColor: "gray"`, `cssVariables: false`, `iconLibrary: "lucide"`.
-- [ ] Generated shadcn components remapped off `neutral-*` onto CARE colours.
-- [ ] Buttons default to the green `primary` variant, matching the host.
-- [ ] No dependency relying on its own bundled CSS.
-- [ ] Screenshot-compared against a host component sitting next to it.
+- Load the plugin in CARE and verify the remote's stylesheet request and computed styles.
+  With `cssCodeSplit: false`, the federation entry can link the combined CSS when loading
+  the manifest. Inspect any third-party CSS bundled into that file for unscoped selectors.
+- Compare a host component beside the plugin in light and dark mode at desktop and mobile
+  widths. Verify fonts, text contrast, spacing and keyboard focus.
+- Check each portal while open and after closing. Confirm unrelated host pages and controls
+  look the same with the plugin enabled and disabled.

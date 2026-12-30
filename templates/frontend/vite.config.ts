@@ -12,9 +12,8 @@ export default defineConfig({
       // `./manifest` is the ONLY thing the host can import. It is also the only
       // guaranteed load-time hook for side-effectful registrations.
       exposes: { "./manifest": "./src/manifest.tsx" },
-      // Context lives in the module instance: without sharing @tanstack/react-query,
-      // `useQuery` cannot see the host's QueryClientProvider.
-      shared: ["react", "react-dom", "react-i18next", "@tanstack/react-query"],
+      // Hooks and links must read the same React contexts as the host.
+      shared: ["react", "react-dom", "react-i18next", "@tanstack/react-query", "@tanstack/react-router"],
     }),
     tailwindcss(),
     react(),
@@ -22,9 +21,10 @@ export default defineConfig({
   build: {
     target: "esnext",
     minify: true,
-    // Remote CSS is not auto-injected by the host; don't depend on packages shipping their own.
+    // Federation links the resulting stylesheet when the host requests the manifest.
     cssCodeSplit: false,
-    modulePreload: { polyfill: false },
+    // Absolute preload URLs would fetch remote chunks from the host origin.
+    modulePreload: false,
     rollupOptions: {
       external: [],
       input: { main: "./index.html" },
@@ -37,6 +37,5 @@ export default defineConfig({
     host: "127.0.0.1",
     strictPort: true,
     cors: true,
-    allowedHosts: true,
   },
 });
