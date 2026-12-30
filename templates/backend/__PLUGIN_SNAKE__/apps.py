@@ -8,4 +8,5 @@ class __PLUGIN_CLASS__Config(AppConfig):
     verbose_name = "__PLUGIN_TITLE__"
 
     def ready(self):
-        from __PLUGIN_SNAKE__ import signals  # noqa: F401
+        # Validate required settings in workers too, even if they never load urls.py.
+        from __PLUGIN_SNAKE__ import settings, signals  # noqa: F401

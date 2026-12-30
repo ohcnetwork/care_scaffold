@@ -45,17 +45,17 @@ Need to react to something happening in core?
 
 Need to show UI somewhere in care_fe?
 ├─ Does a `SupportedPluginComponents` extension point already exist there?
-│  ├─ YES → implement it in your manifest. Zero core changes.  ← 90% of cases
-│  └─ NO  → is there a `PluginOverride` that can replace a registered component? Use that.
+│  ├─ YES → implement it in your manifest.
+│  └─ NO  → check whether the host can register an override via REACT_MFE_REGISTERED_COMPONENTS.
 │           Otherwise report a scaffold blocker; do not edit core.
-└─ Need a whole page? → `manifest.routes` — zero core changes, ever.
+└─ Need a whole staff page? → `manifest.routes` under the signed-in layout.
 
 Need a new setting / credential?
-└─ `PluginSettings` in your plugin's settings.py, defaults + env fallback, values supplied
-   through external `ADDITIONAL_PLUGS` configs. NEVER edit core settings or plug_config.py.
+└─ `PluginSettings` in your plugin's settings.py. Use runtime environment variables for
+   credentials and external `ADDITIONAL_PLUGS` configs for nonsecret settings.
 
 Need a background job?
-└─ Celery task inside your plugin; register beat schedules from your own settings.
+└─ Celery task inside your plugin. Register periodic work from a module Celery loads.
 
 Need to talk to a third-party service (video, LLM, SMS, payments)?
 └─ The plugin backend brokers it. It holds the API secret, authorises the CARE user, and
@@ -68,8 +68,9 @@ Need to talk to a third-party service (video, LLM, SMS, payments)?
 
 Prefer a registered `PlugExtension` for attributes of an existing record when the core resource's
 API accepts and returns `extensions`. Start with `ExtensionResource` in
-`care/emr/extensions/base.py`, then check the target endpoint's resource spec. The enum alone
-does not guarantee support in every endpoint or frontend view. See the
+`care/emr/extensions/base.py`, then check the target endpoint's resource spec. For example,
+current CARE supports extensions on `Schedule` but its individual `Availability` rows only
+inherit `meta`. Check for a matching care_fe form separately. See the
 [backend registration example](../care-backend-plugin/SKILL.md#typed-resource-extensions).
 
 ## The `meta` JSONField fallback
@@ -79,15 +80,15 @@ For example, an availability record can store a plugin flag without a core migra
 
 ```python
 # Read
-enabled = availability.meta.get("teleconsultation", {}).get("enabled", False)
+enabled = availability.meta.get("care_connect", {}).get("enabled", False)
 
-# Write (serializer field MUST be write_only — see care-backend-plugin for why)
-availability.meta.setdefault("teleconsultation", {})["enabled"] = True
+# Write from an authorized plugin endpoint.
+availability.meta.setdefault("care_connect", {})["enabled"] = True
 availability.save(update_fields=["meta"])
 ```
 
-Namespace your keys under a single top-level dict named after your plugin, so two plugins never
-collide.
+Preserve other keys when updating `meta`. Core's `EMRResource.to_json()` excludes `meta`.
+Expose only the required values in your own serializer.
 
 ## The signal pattern
 
@@ -101,7 +102,7 @@ def on_booking_created(sender, instance, created, **kwargs):
         return
     if not availability_is_enabled(instance):
         return
-    TeleSession.objects.create(booking=instance, ...)
+    TeleSession.objects.create(booking=instance)
 ```
 
 Registered from `AppConfig.ready()`. Core ships unchanged.
@@ -138,7 +139,6 @@ care_<name>_fe/                   # frontend repo inside the workspace
 ├── public/locale/en.json         # keys prefixed <name>__
 └── src/
     ├── manifest.tsx              # THE entrypoint — only thing federation exposes
-    ├── types.ts
     ├── utils/api.ts              # window.CARE_API_URL + localStorage token
     ├── components/               # one file per extension point + shared UI
     ├── pages/                    # for manifest.routes

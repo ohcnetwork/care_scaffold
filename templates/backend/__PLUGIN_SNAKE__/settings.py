@@ -21,7 +21,7 @@ from __PLUGIN_SNAKE__.apps import PLUGIN_NAME
 env = environ.Env()
 
 
-class PluginSettings:  # pragma: no cover
+class PluginSettings:
     """Access plugin settings as attributes.
 
     >>> from __PLUGIN_SNAKE__.settings import plugin_settings
@@ -30,7 +30,7 @@ class PluginSettings:  # pragma: no cover
 
     def __init__(
         self,
-        plugin_name: str = None,
+        plugin_name: str,
         defaults: dict | None = None,
         import_strings: set | None = None,
         required_settings: set | None = None,
@@ -77,7 +77,7 @@ class PluginSettings:  # pragma: no cover
             if not getattr(self, setting):
                 raise ImproperlyConfigured(
                     f'The "{setting}" setting is required. '
-                    f'Set it in the environment or in the {PLUGIN_NAME} plugin config.'
+                    f"Set it in the environment or in the {self.plugin_name} plugin config."
                 )
 
     def reload(self) -> None:
@@ -86,6 +86,7 @@ class PluginSettings:  # pragma: no cover
         self._cached_attrs.clear()
         if hasattr(self, "_user_settings"):
             delattr(self, "_user_settings")
+        self.validate()
 
 
 # Credentials without which the plugin cannot function. A misconfigured deploy fails at boot.

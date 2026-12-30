@@ -1,4 +1,3 @@
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -11,8 +10,7 @@ class ConfigView(APIView):
     Only expose values that are safe in a browser. Never return API secrets.
     """
 
-    permission_classes = [IsAuthenticated]
-
+    # Inherit CARE's staff authentication and permission checks.
     def get(self, request):
         return Response(
             {

@@ -71,8 +71,9 @@ Load the relevant skill(s) from `skills/` on demand:
 ## The one rule that matters
 
 **Zero tracked core changes.** All feature code belongs in the plugin being built. Use existing extension
-points, `meta` JSON fields and Django signals. If none can support the feature, report the blocker
-using the scaffold feedback workflow above. There is no exception for a generic core change.
+points, registered resource extensions and Django signals. Prefer a typed `PlugExtension`
+for attributes of existing resources. Use namespaced `meta` only when extensions are unavailable.
+If none can support the feature, report the blocker using the scaffold feedback workflow above. There is no exception for a generic core change.
 
 ## Conventions in `templates/`
 
@@ -81,6 +82,8 @@ Template files use literal placeholder tokens, substituted by `scripts/new-plugi
 | Token | Example | Meaning |
 | --- | --- | --- |
 | `__PLUGIN_SNAKE__` | `care_connect` | Backend Django app + pip package name |
+| `__PLUGIN_CLASS__` | `CareConnect` | Django app config class prefix |
+| `__PLUGIN_DESCRIPTION__` | `Care Connect plugin for CARE` | One-line package description |
 | `__PLUGIN_FE__` | `care_connect_fe` | Frontend repo / federation slug |
 | `__PLUGIN_FED_NAME__` | `care_connect` | Federation `name` in vite config |
 | `__PLUGIN_TITLE__` | `Care Connect` | Human-readable title |

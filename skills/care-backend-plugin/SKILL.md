@@ -85,19 +85,23 @@ class CareConnectConfig(AppConfig):
     verbose_name = "Care Connect"
 
     def ready(self):
-        from care_connect import signals  # noqa: F401
+        from care_connect import settings, signals  # noqa: F401
 ```
 
-`ready()` is the only safe place to register signal receivers.
+Import settings in `ready()` so both the web server and Celery validate required settings
+at startup. Register signal receivers and [resource extensions](#typed-resource-extensions)
+here too. Avoid database queries at import time.
 
 ## settings.py — the PluginSettings pattern
 
-Copy this verbatim (it is the shared CARE plugin idiom) and change only `DEFAULTS`,
-`REQUIRED_SETTINGS`, and the `validate()` body.
+Start from the generated `settings.py`. Configure `DEFAULTS`, `REQUIRED_SETTINGS` and
+the `validate()` method for your plugin.
 
 Resolution order for each key: `settings.PLUGIN_CONFIGS[plugin][key]` → environment variable →
 `DEFAULTS[key]`. The env cast is inferred from the type of the default, so **give every default a
-correctly-typed value** (`0` not `None`, `False` not `None`, `""` for strings).
+correctly-typed value** (`0` for integers, `False` for booleans, `""` for strings).
+`ADDITIONAL_PLUGS` configs bypass the environment cast. Use native JSON types such as
+`false` for a boolean.
 
 ```python
 from care_connect.settings import plugin_settings
@@ -126,8 +130,10 @@ urlpatterns = [
 ]
 ```
 
-Expose a `config/` endpoint returning the client-safe subset of your settings (feature flags,
-public URLs). The frontend reads it instead of hardcoding anything.
+The template's `config/` endpoint uses CARE's default staff authentication and permissions.
+Return only explicitly chosen client-safe settings, such as feature flags or public URLs.
+For patient access, implement a separate OTP endpoint as described in
+[care-auth-contexts](../care-auth-contexts/SKILL.md#backend-otp-viewsets).
 
 ## Models
 
@@ -135,11 +141,12 @@ public URLs). The frontend reads it instead of hardcoding anything.
   `modified_date`, `deleted` for free. `external_id` is the UUID the API exposes; never leak `id`.
 - FK **into** core models is fine (`models.ForeignKey("emr.TokenBooking", ...)`).
   FK **from** core into your model is forbidden.
-- Use `on_delete=models.CASCADE` toward core so deleting a booking cleans up your rows.
+- Choose a foreign key deletion policy appropriate to your retention requirements. For
+  disposable dependent rows, `on_delete=models.CASCADE` handles hard deletion only.
 - Your migrations live in your package. `makemigrations care_connect` — never touch core migrations.
-- **Soft delete does not cascade.** CARE's `deleted=True` is a plain flag, so marking a parent
-  deleted leaves children visible. Filter `deleted=False` in every queryset, and mark related rows
-  yourself when soft-deleting a parent.
+- **Soft delete does not cascade.** CARE's `BaseManager` filters out soft-deleted rows on
+  the queried model. Joins need their own checks, such as `booking__deleted=False` and
+  `booking__patient__deleted=False`.
 
 ### Error responses
 
@@ -156,7 +163,8 @@ Do not invent a custom error envelope.
 
 ## Typed resource extensions
 
-When a resource's API supports `extensions`, register a plugin-owned name for that resource.
+Prefer a registered `PlugExtension` over `meta` when the resource API supports `extensions`.
+Check `care/emr/extensions/base.py` and the endpoint's write, list and retrieve specs.
 For example, this extension stores a boolean preference on a patient without changing the model.
 
 ```python
@@ -190,54 +198,60 @@ Add this registration to the plugin's existing `AppConfig.ready()`, alongside an
 def ready(self):
     from care.emr.registries.extensions.registry import ExtensionRegistry
 
+    from care_connect import settings, signals  # noqa: F401
     from care_connect.extensions import ContactPreference
 
     ExtensionRegistry.register(ContactPreference())
 ```
 
-Send values as `{"extensions": {"care_connect_contact_preference": {"prefers_callback": true}}}`
-on a supporting write endpoint. Unregistered names are skipped by the extension validation helper;
-register before sending data, and verify the name and schemas at `GET /api/v1/extensions/`.
-`PlugExtension` does not validate against `write_schema` by itself. Its default list and retrieve
-hooks pass the stored value through; override them only to customize the response. The schema
-discovery endpoint publishes metadata; CARE FE only renders fields on screens wired to consume
-the relevant resource's schemas.
+Include `{"extensions": {"care_connect_contact_preference": {"prefers_callback": true}}}`
+in the patient write payload. Preserve other registered values when replacing the
+`extensions` object on an update.
 
-## Serializers — the `meta` write_only trap
+- `validate_extensions` **silently drops unregistered names**. Check the resource, name,
+  owner (`plug`), version and schemas at `GET /api/v1/extensions/` before submitting data.
+- `PlugExtension.validate()` is a no-op by default. Validate explicitly as above and test
+  that the endpoint rejects wrong types and extra properties. The default list and retrieve
+  hooks pass through stored values. Check every read surface, including OTP responses,
+  before storing sensitive data. A schema does not enforce access control.
+- In care_fe, `useExtensionSchemas` fetches the registry. `useEntityExtensions` in
+  `src/hooks/useExtensions.tsx` prepares namespaced values and renders `ExtensionFields`
+  on forms such as `PatientRegistration` and `AccountSheet`. Verify the intended form
+  uses your resource's schema. Bump `extension_version` when changing the schema and
+  refresh the host's cached extensions query during development.
 
-If you expose a flag that lives inside a core model's `meta` JSONField and **not** on the model,
-the field **must** be `write_only=True`:
+## Serializers for the `meta` fallback
+
+For a resource without extension support, such as `Availability`, keep fallback flags in
+namespaced `meta`. Map the input explicitly when using a DRF serializer.
 
 ```python
 class TeleAvailabilitySerializer(serializers.ModelSerializer):
-    # lives in Availability.meta, not on the model
     teleconsultation_enabled = serializers.BooleanField(write_only=True)
+
+    class Meta:
+        model = Availability
+        fields = ["teleconsultation_enabled"]
+
+    def update(self, instance, validated_data):
+        if "teleconsultation_enabled" in validated_data:
+            enabled = validated_data["teleconsultation_enabled"]
+            instance.meta.setdefault("care_connect", {})["enabled"] = enabled
+            instance.save(update_fields=["meta"])
+        return instance
 ```
 
-Otherwise DRF's `to_representation` loop calls `getattr(instance, "teleconsultation_enabled")`,
-raises `AttributeError` → **500**. And because the 500 response carries no CORS headers, the
-browser reports it as a *CORS error*, sending you on a multi-hour wild goose chase.
-Provide the read side with an explicit `SerializerMethodField`.
+Use this serializer only for updates on an authorized instance. A regular field would
+try to read a nonexistent model attribute. Use a separate read field with
+`source="meta.care_connect.enabled"`, `read_only=True` and `default=False` if needed.
 
 ## Viewsets and querysets
 
-Scope every queryset. The default must be "the caller sees only what they are entitled to."
-
-```python
-def get_queryset(self):
-    qs = TeleSession.objects.filter(deleted=False)
-    facility = self.request.query_params.get("facility")
-    if facility:
-        # authorize the caller against the facility, then scope
-        return qs.filter(booking__token_slot__resource__facility__external_id=facility)
-    # fall back to "sessions I participate in"
-    return qs.filter(participants__user=self.request.user)
-```
-
-Beware the usability trap this creates: a front-desk user who is not a participant sees nothing
-unless the client passes `facility=<id>`. Document required query params in the frontend client.
-
-See `care-auth-contexts` for the OTP-scoped viewset variants.
+Scope both list and detail lookups to the caller. A facility UUID alone cannot authorize
+access to all its bookings. Check permissions on the relevant scheduling resource and
+filter to the authorized records before applying optional filters. See the
+[staff queryset example](../care-auth-contexts/SKILL.md#staff-queryset-scoping)
+and the [OTP viewset](../care-auth-contexts/SKILL.md#backend-otp-viewsets).
 
 ## Signals
 
@@ -262,7 +276,6 @@ core's beat config:
 
 ```python
 from celery import current_app
-from celery.schedules import crontab
 
 @current_app.on_after_finalize.connect
 def setup_periodic_tasks(sender, **kwargs):
@@ -279,8 +292,11 @@ Follow bootstrap Phase 6.1. Keep the plugin in its independent repository at
 `$WORKSPACE/care/care_connect`, locally excluded from core Git tracking and mounted at
 `/plugins/care_connect` in both containers. The external `.agent/plugin.compose.yaml` supplies:
 
-- An empty `build.args.ADDITIONAL_PLUGS`, because unpublished host paths are unavailable at image build time.
+- An empty `build.args.ADDITIONAL_PLUGS` so the image build skips the runtime-only mount.
 - Runtime `ADDITIONAL_PLUGS` JSON for registration in both backend and Celery.
+- `PYTHONPATH: /plugins/care_connect` in **both** service environments. The core bind mount
+  exposes the outer repository at `/app/care_connect`. Without the import path, Python can
+  load that directory as a namespace package before setuptools' editable finder runs.
 - Entrypoints that run `python -m pip install -e /plugins/care_connect`, then execute the
   unmodified `scripts/start-dev.sh` or `scripts/celery-dev.sh` respectively.
 
@@ -294,7 +310,7 @@ plugin into its own virtualenv layer on every start, so recreation does not lose
 the editable install. The unmodified core Dockerfile still installs its built-in plugins during
 the image build. Do not copy plugin source into core or mount over core configuration files.
 
-Celery's watcher watches `/app`, not the external plugin mount. After plugin source changes:
+Celery watches `/app`. If it misses a plugin source change, restart the worker explicitly.
 
 ```bash
 "$WORKSPACE/.agent/compose.sh" restart celery
@@ -305,12 +321,21 @@ requires restarting both containers to rerun their editable installs.
 
 ### Diagnosing a stale install
 
+Run from the containers' default `/app` working directory. A healthy container or successful
+import with `__file__ == None` does not establish that the plugin loaded.
+
 ```bash
-"$WORKSPACE/.agent/compose.sh" exec backend python -c "import care_connect; print(care_connect.__file__)"
-"$WORKSPACE/.agent/compose.sh" exec celery pip show care_connect
+for service in backend celery; do
+  "$WORKSPACE/.agent/compose.sh" exec -T -w /app "$service" python -c '
+import care_connect
+assert care_connect.__file__ == "/plugins/care_connect/care_connect/__init__.py", care_connect.__file__
+' || exit 1
+  "$WORKSPACE/.agent/compose.sh" exec -T "$service" python -I -m pip show care_connect || exit 1
+done
+"$WORKSPACE/.agent/compose.sh" exec backend python manage.py test care_connect.tests --settings=config.settings.test
 ```
 
-The import and editable project location must point to `/plugins/care_connect` in both containers.
+The editable project location must point to `/plugins/care_connect` in both containers.
 Verify `compose.sh config` includes the mount, environment and installing entrypoint for both.
 Do not use `install_plugins.py` as an editable-install shortcut: it performs a regular install.
 Use `compose.sh down` to stop only this stack; never add `-v` without approval.
