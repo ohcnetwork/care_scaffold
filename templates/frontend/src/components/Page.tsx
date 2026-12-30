@@ -9,7 +9,7 @@ import "@/style/index.css";
  * `display: contents` keeps the wrapper out of the host's layout flow.
  *
  * Wrap EVERY root this plugin renders — each extension-point component and each route.
- * The ref is the portal target for Radix components, which would otherwise escape the scope.
+ * Pass the ref to portalled components so they stay inside the scope.
  */
 export default function Page({ children }: PropsWithChildren) {
   return (

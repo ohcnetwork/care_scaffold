@@ -10,14 +10,27 @@ requirement is unsupported, file an issue on
 [`ohcnetwork/care_scaffold`](https://github.com/ohcnetwork/care_scaffold/issues) with the missing
 capability and evidence, then use a supported alternative or defer that feature.
 
-Use it two ways:
+## Applying the example today
 
-- As a **worked example** an agent can pattern-match against for any new plugin.
-- As a **verification checklist** for supported plugin behavior, subject to the read-only core rule.
+All five UI hooks in the [historical implementation](#step-5--historical-core-prerequisites)
+are absent from the care_fe `b88e9ff9` slot catalog. Recheck the
+[extension points](../skills/care-extension-points/SKILL.md) and
+[auth contexts](../skills/care-auth-contexts/SKILL.md) before planning a new implementation.
+
+| Requirement | Current approach |
+| --- | --- |
+| Staff call page | Use a staff manifest route such as `/connect/session/:id`. |
+| Patient Join action | Use `PatientPortalAppointmentActions` on the appointment detail page. Open the call in a plugin dialog there. Staff manifest routes are inaccessible to patients. |
+| Patient home panel | Use `PatientPortalHomeSections` for the selected patient. |
+| Staff-only call banner | Use `GlobalMount` and gate both rendering and polling on a resolved staff user. This slot also mounts on patient and public pages. |
+| Staff booking action or availability toggle | Look for a suitable allowlisted wrapper or provide a separate plugin page. Report any missing required render site. |
+| Additional fields | CARE `41c77bcb` supports a registered `PlugExtension` on `Schedule`. For a flag per `Availability`, use namespaced `meta` as that resource lacks typed extensions in this revision. |
 
 ---
 
 ## The brief
+
+**Plugin type** — Integration Plugins. CARE connects to LiveKit for video consultations.
 
 > Doctors and patients hold a video consultation attached to an existing appointment.
 > Staff toggle "teleconsultation" on a schedule availability. Bookings against that availability
@@ -27,9 +40,9 @@ Use it two ways:
 
 ---
 
-## Step 1 — Decide what lives where
+## Step 1 — Original design
 
-Run the decision tree from `care-plugin-architecture`:
+The original plugin divided the work as follows.
 
 | Requirement | Where it goes | Core cost |
 | --- | --- | --- |
@@ -39,12 +52,11 @@ Run the decision tree from `care-plugin-architecture`:
 | LiveKit credentials | `PluginSettings` + `Plug(configs=…)` | **0** |
 | Join/decline/invite/end APIs | Plugin viewsets under `/api/care_connect/` | **0** |
 | Patient portal access | `otp/`-prefixed viewsets, phone-scoped | **0** |
-| Buttons on appointment pages | Existing extension points | **0** — otherwise blocked |
-| In-progress call banner | Existing `AppShellOverlay` extension point | **0** — otherwise blocked |
-| Full call page | `manifest.routes` → `/connect/session/:id` | **0** |
+| Buttons on appointment pages | Historical appointment slots | Required host changes at the time |
+| In-progress call banner | Historical `AppShellOverlay` | Required a host change at the time |
+| Full staff call page | `manifest.routes` → `/connect/session/:id` | **0** |
 
-The only thing needing a new column would have been the availability flag — and `meta` removes
-that need. **No core migration.**
+The existing `meta` field kept availability flags out of core migrations.
 
 ---
 
@@ -72,7 +84,7 @@ care_connect/care_connect/
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/config/` | `enabled`, `livekit_url`, `join_buffer_minutes`, `grace_minutes` |
-| GET / POST | `/sessions/` | Staff **must** pass `facility=<id>`, else the queryset narrows to own participation |
+| GET / POST | `/sessions/` | Staff list requests without `facility=<id>` return only the caller’s own sessions. |
 | POST | `/sessions/{id}/join\|invite\|decline\|end/` | |
 | GET / PATCH | `/availabilities/{id}/` | `teleconsultation_enabled` → `Availability.meta`; list requires `?schedule=<uuid>` |
 | GET | `/otp/sessions/?booking={id}` | Patient portal, phone-scoped |
@@ -84,29 +96,31 @@ care_connect/care_connect/
 
 The LiveKit API secret lives only in `plugin_settings`. The browser never sees it.
 
-1. Browser calls `POST /api/care_connect/sessions/{id}/join/` with its CARE JWT (or OTP token).
+1. Staff call `POST /api/care_connect/sessions/{id}/join/` with the staff JWT.
+   Patients call `POST /api/care_connect/otp/sessions/{id}/join/` with the patient login token.
 2. Backend authorises: `resolve_participant(session, request.user)` then `ensure_joinable(session)`.
 3. Backend mints a LiveKit JWT scoped to **that one room**, with `can_publish` derived from the
    participant's role, identity `user:{external_id}` / `patient:{external_id}`, and a
    `CONNECT_TOKEN_TTL_MINUTES` TTL. Identity and grants are never read from the request body.
 4. Browser connects straight to LiveKit with that token and `config.livekit_url`.
 5. LiveKit posts back to `/api/care_connect/livekit/webhook/` with `authentication_classes = []`
-   and a signed `Authorization` header, verified against the raw body via `WebhookReceiver`.
+   and a signed `Authorization` header. Set the webhook view's DRF permissions explicitly
+   and verify that header against the raw body via `WebhookReceiver` before processing the event.
 
-Two settings, not one: `CONNECT_LIVEKIT_URL` (`ws://localhost:7880`, browser-resolvable) and
-`CONNECT_LIVEKIT_HOST` (`http://host.docker.internal:7880`, container-resolvable for the
-management API). Conflating them works in exactly one of the two environments.
+Choose a browser-reachable `CONNECT_LIVEKIT_URL` (e.g. `ws://localhost:7880` locally)
+and a container-reachable `CONNECT_LIVEKIT_HOST` for the management API
+(e.g. `http://host.docker.internal:7880` on Docker Desktop).
 
 ### Two bugs worth pre-empting
-1. `TeleAvailabilitySerializer.teleconsultation_enabled` **must be `write_only=True`**. The flag
-   lives in `meta`, not on the model, so DRF's `to_representation` raises `AttributeError` → 500.
-   The 500 has no CORS header, so the browser reports a *CORS error*. Hours lost.
-2. Availabilities are capped at 30 slots per session (09:00–17:00 @ 15 min = 32 → 400), and
-   `day_of_week` is an integer with 0 = Monday.
+1. The original serializer needed `write_only=True` on its input flag. It stored the value
+   in `meta` and read it explicitly for output. A direct model attribute lookup raised
+   `AttributeError`. Check the backend trace when a browser reports a CORS failure.
+2. Check `MAX_SLOTS_PER_AVAILABILITY` (default 30). A 09:00–17:00 window with 15-minute
+   slots has 32 slots and exceeds that default. `day_of_week` is an integer with 0 = Monday.
 
 ---
 
-## Step 3 — Frontend
+## Step 3 — Historical frontend
 
 ```
 care_connect_fe/src/
@@ -122,13 +136,12 @@ care_connect_fe/src/
 │   ├── AppShellOverlay.tsx          in-progress call banner
 │   ├── CallDialog.tsx / CallRoom.tsx     lazy — LiveKit is ~600 kB
 ├── pages/CallSession.tsx            deep-linkable /connect/session/:id
-├── hooks/                           useTeleSession, useBookingJoinState, useActiveSessions
-└── public/locale/en.json            keys prefixed connect__
+└── hooks/                           useTeleSession, useBookingJoinState, useActiveSessions
 ```
 
-`AppShellOverlay` polls the participant-scoped session list every 20s and filters
-`is_joinable && !closed`. Because it is mounted only in `AppRouter`, the banner never leaks into
-the patient portal.
+The original `AppShellOverlay` polled the participant-scoped list every 20 seconds and
+filtered on `is_joinable && !closed`. Its old mount was staff-only. Today `GlobalMount`
+requires explicit session checks.
 
 ---
 
@@ -145,19 +158,19 @@ Backend `integrations/notifications.py`, guarded by
 | `tele_session_missed` | `utils/session.py` end-of-session flow |
 | `tele_session_join_reminder` | celery beat sweep, `CONNECT_JOIN_REMINDER_LEAD_MINUTES` before start |
 
-Frontend registers a handler at the top of `manifest.tsx`:
+The historical frontend registered a handler at the top of `manifest.tsx`. Check the companion
+plugin's current API and [guard against duplicate registration](../skills/care-plugin-interop/SKILL.md).
 
 ```tsx
 (window.__CARE_NOTIFICATION_HANDLERS__ ??= []).push({
   resourceType: "tele_session",
   label: "connect__tele_session",
-  path: (n) => `/connect/session/${n.resource_id}`,
+  path: (n) => `/connect/session/${encodeURIComponent(n.resource_id)}`,
 });
 ```
 
-The `connect__tele_session` key lives in **care_connect_fe's own** `en.json`; the notifications
-plugin renders it with a bare `t(label)` and relies on `fallbackNS`. Get this wrong and the UI
-shows the raw string `tele_session` and clicking does nothing.
+The `connect__tele_session` key lives in **care_connect_fe's own** `public/locale/en.json`.
+The notifications plugin used `t(label)`, relying on the host's `fallbackNS` for that label.
 
 ---
 
@@ -223,22 +236,15 @@ webhook URL with the saved CARE API port. Follow `care-third-party-services` for
 
 ### Data prerequisites for the patient flow
 
-Not code — these silently produce zero results:
-
-1. `Facility.geo_organization` must be a **district**, not a state. The patient location picker
-   only lists districts.
-2. `Schedule.is_public` must be `True` — `get_slots_for_day` filters on it for OTP callers.
+Use a facility available through the deployment's patient booking flow and an active public
+schedule. The historical example used district-level facility selection. Confirm local filters
+and ensure `Schedule.is_public` is true for OTP slot discovery.
 
 ### LiveKit ICE failures
 
-`rtc.node_ip: 127.0.0.1` fails whenever the browser offers only public `srflx` candidates —
-Cloudflare WARP, or Firefox's mDNS host obfuscation. Set `node_ip` to the machine's LAN IP:
-
-```bash
-ipconfig getifaddr $(route -n get default | awk '/interface/{print $2}')
-```
-
-For Firefox also set `media.peerconnection.ice.obfuscate_host_addresses=false`.
+If a remote client cannot join, check the advertised media address and ports. A loopback
+address resolves on the client itself. Use a reachable address appropriate to the test network
+or a configured TURN relay. Keep browser privacy protections enabled.
 
 ---
 

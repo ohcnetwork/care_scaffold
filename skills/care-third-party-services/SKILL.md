@@ -11,7 +11,7 @@ Most non-trivial plugins broker an external service. The security model is the w
 > The plugin backend holds the API key/secret, authorises the CARE user, and mints a
 > **short-lived, narrowly-scoped** token for that one user and that one resource.
 
-## The four-legged auth chain
+## Authentication flow
 
 ```
    ┌──────────┐  1. CARE JWT / OTP token        ┌────────────────┐
@@ -39,14 +39,17 @@ Most non-trivial plugins broker an external service. The security model is the w
 
 ## Leg 2 — minting client tokens
 
-Two rules, both load-bearing:
-
 **Authorise first.** Check that this CARE user is entitled to this resource, right now, before
 minting anything.
 
 **Never take identity or grants from the client.** Derive them server-side from `request.user`
 and the database. A client-supplied identity is an impersonation vulnerability; client-supplied
 grants are a privilege escalation.
+
+The following action assumes a staff `User` and an authorized queryset. For an
+[OTP endpoint](../care-auth-contexts/SKILL.md#backend-otp-viewsets), resolve the participant
+from a booking scoped to `request.user.phone_number`. The patient login object has no staff
+username or `get_full_name()` method.
 
 ```python
 @action(detail=True, methods=["POST"])
@@ -67,7 +70,7 @@ def join(self, request, *args, **kwargs):
 ```
 
 ```python
-def mint_access_token(room_name, identity, name, can_publish, metadata=None) -> str:
+def mint_access_token(room_name, identity, name, can_publish) -> str:
     """Mint an access token. Identity and grants are never taken from the client."""
     grants = api.VideoGrants(
         room_join=True,
@@ -136,9 +139,7 @@ keeps the secret server-side.
 
 ```python
 class ConfigView(APIView):
-    """Public client config. The API secret never leaves the backend."""
-
-    permission_classes = [IsAuthenticated]
+    """Client-safe configuration using CARE's default staff permissions."""
 
     def get(self, request, *args, **kwargs):
         return Response({
@@ -149,8 +150,9 @@ class ConfigView(APIView):
         })
 ```
 
-Never return `*_API_SECRET`, `*_API_KEY`, or a server-side host from here. Mirror it at
-`otp/config/` for the patient portal, with the same or a narrower payload.
+Never return `*_API_SECRET`, `*_API_KEY`, or a server-side host from here. If patients
+need configuration, add a separate `otp/config/` endpoint with
+`JWTTokenPatientAuthentication`, `OTPAuthenticatedPermission` and only patient-safe fields.
 
 ## Leg 5 — inbound webhooks
 
@@ -158,6 +160,9 @@ A webhook is **not** authenticated by the CARE JWT — the third party has no CA
 authenticated by a signature over the request body.
 
 ```python
+from datetime import UTC, datetime
+
+
 class LiveKitWebhookView(APIView):
     """
     Receives room events.
@@ -179,17 +184,18 @@ class LiveKitWebhookView(APIView):
         except Exception as exc:
             raise AuthenticationFailed("Invalid webhook signature") from exc
 
-        session = TeleSession.objects.filter(room_name=event.room.name).first()
-        if not session:
-            logger.warning("Webhook for unknown room %s", event.room.name)
-            return Response({"detail": "ignored"})     # 200, not 404
-
         handler = {
             "participant_joined": self.handle_participant_joined,
             "room_finished": self.handle_room_finished,
         }.get(event.event)
-        if handler:
-            handler(session, event, at)
+        if not handler or not event.room.name:
+            return Response({"detail": "ignored"})
+        session = TeleSession.objects.filter(room_name=event.room.name).first()
+        if not session:
+            return Response({"detail": "ignored"})
+
+        at = datetime.fromtimestamp(event.created_at, tz=UTC)
+        handler(session, event, at)
         return Response({"detail": "ok"})
 ```
 
@@ -205,8 +211,9 @@ Non-obvious requirements:
   transitions (`if session.status == SCHEDULED:`), don't blindly increment.
 - **Trust the event, not the clock.** Use the provider's `created_at` for timestamps, since
   delivery may be delayed.
-- The route lives in your plugin's `urls.py`, so its public URL is
-  `/api/care_<name>/<provider>/webhook/`. Give the provider that exact path.
+- Register a route in the plugin's `urls.py` and give the provider that exact path.
+  For example, `path("webhook/", LiveKitWebhookView.as_view())` is mounted at
+  `/api/care_<name>/webhook/`.
 
 ### Reaching localhost in development
 
@@ -247,9 +254,10 @@ def close_room(room_name: str) -> None:
 
 - Declare credentials in `REQUIRED_SETTINGS` so a misconfigured deploy fails loudly at boot
   rather than at the first user's click.
-- Supply them via environment variables or `Plug(configs={...})` in the external runtime
-  configuration from `bootstrap.prompt.md`; production should prefer env / `ADDITIONAL_PLUGS`.
-  Do not edit core's `plug_config.py` or other files in the core checkouts.
+- Inject credentials at runtime in both backend and Celery. Keep secrets out of
+  `ADDITIONAL_PLUGS` build arguments, Docker build contexts and printed Compose output.
+  During local development, store secret files outside the `care/` tree. A Git ignore
+  rule alone does not exclude files from a Docker build.
 - **Never commit a real key.** Keep secrets in untracked runtime configuration or the deployment's
   secret store. Commit placeholders only.
 - Never log a secret, and never echo one back through `config/`.

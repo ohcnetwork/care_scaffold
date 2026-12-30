@@ -1,5 +1,9 @@
 {
   "__I18N_PREFIX__page_title": "__PLUGIN_TITLE__",
   "__I18N_PREFIX__action_label": "Open __PLUGIN_TITLE__",
-  "__I18N_PREFIX__loading": "Loading…"
+  "__I18N_PREFIX__loading": "Loading…",
+  "__I18N_PREFIX__enabled": "Plugin enabled",
+  "__I18N_PREFIX__disabled": "Plugin disabled",
+  "__I18N_PREFIX__config_error": "Could not load the plugin settings. Check the backend connection and open the plugin in CARE with a staff account.",
+  "__I18N_PREFIX__retry": "Try again"
 }

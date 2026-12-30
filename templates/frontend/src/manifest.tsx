@@ -12,6 +12,7 @@ const ExamplePage = lazy(() => import("./pages/ExamplePage"));
  * fields actually used. Verify names/props against `care_fe/src/pluginTypes.ts`.
  */
 interface NavigationLink {
+  id: string;
   url: string;
   name: string;
   icon?: React.ReactNode;
@@ -20,8 +21,7 @@ interface NavigationLink {
 
 interface Manifest {
   plugin: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  routes: Record<string, (...args: any) => React.ReactNode>;
+  routes: Record<string, (params: Record<string, string>) => React.ReactNode>;
   extends: string[];
   components: {
     // Replace with the extension points this plugin actually implements.

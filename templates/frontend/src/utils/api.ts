@@ -8,23 +8,10 @@ function getPatientToken(): string | null {
     const stored = JSON.parse(
       localStorage.getItem(PATIENT_TOKEN_KEY) || "null",
     );
-    return stored?.token ?? null;
+    return typeof stored?.token === "string" ? stored.token : null;
   } catch {
     return null;
   }
-}
-
-export function isPatientSession() {
-  return !localStorage.getItem(STAFF_TOKEN_KEY) && !!getPatientToken();
-}
-
-function getAuthToken() {
-  return localStorage.getItem(STAFF_TOKEN_KEY) ?? getPatientToken();
-}
-
-/** OTP callers get a separate, phone-number-scoped set of routes. */
-function scope() {
-  return isPatientSession() ? "/otp" : "";
 }
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -57,20 +44,22 @@ export async function request<T>(
   body?: unknown,
   queryParams?: Record<string, string | number | boolean | undefined | null>,
 ): Promise<T> {
-  let url = `${window.CARE_API_URL}${BASE_PATH}${endpoint}`;
+  // CARE can use an empty same-origin base or an API mounted below a prefix.
+  const url = new URL(window.CARE_API_URL, window.location.origin);
+  url.pathname = url.pathname.replace(/\/+$/, "") + BASE_PATH + endpoint;
 
   if (queryParams) {
-    const search = new URLSearchParams();
     for (const [key, value] of Object.entries(queryParams)) {
       if (value !== undefined && value !== null && value !== "") {
-        search.append(key, String(value));
+        url.searchParams.set(key, String(value));
       }
     }
-    const qs = search.toString();
-    if (qs) url += `?${qs}`;
   }
 
-  const token = getAuthToken();
+  // Match the credential to the endpoint even when both sessions are stored.
+  const token = endpoint.startsWith("/otp/")
+    ? getPatientToken()
+    : localStorage.getItem(STAFF_TOKEN_KEY);
 
   const response = await fetch(url, {
     method,
@@ -84,7 +73,15 @@ export async function request<T>(
 
   // Parse text-then-JSON so empty 204 bodies don't throw.
   const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // Preserve the status of non-JSON errors, e.g. an HTML 502 proxy page.
+      throw new ApiError(response.status, null, "Expected a JSON response");
+    }
+  }
 
   if (!response.ok) {
     throw new ApiError(
@@ -98,5 +95,11 @@ export async function request<T>(
 }
 
 export const API = {
-  config: () => request<{ enabled: boolean }>(`${scope()}/config/`),
+  async config() {
+    const data = await request<{ enabled: boolean }>("/config/");
+    if (typeof data?.enabled !== "boolean") {
+      throw new Error("Invalid plugin config response");
+    }
+    return data;
+  },
 };

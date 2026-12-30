@@ -1,177 +1,171 @@
 ---
 name: care-auth-contexts
-description: The two authentication contexts in CARE — staff JWT (care_access_token) and patient OTP (care_patient_token) — and how a plugin must serve both. Covers the /otp route-prefix convention, phone-number-scoped querysets, permission scoping, and the shells each context renders in. Use when a plugin needs to work in the patient portal, or when queryset scoping/permissions are involved.
+description: Choose CARE staff JWT or patient OTP credentials, match each to a plugin route, and scope backend permissions and querysets. Use when a plugin works in the patient portal or handles private records.
 ---
 
 # CARE Auth Contexts
 
-CARE has **two independent authenticated experiences**. A plugin that only handles the first one
-will silently do nothing in the patient portal.
-
-> Authenticating to an **external** service (minting third-party tokens, verifying inbound
-> webhooks) is a different problem — see the `care-third-party-services` skill.
-
 | | Staff | Patient portal |
 | --- | --- | --- |
-| Login | username + password (+ 2FA) | phone number + OTP |
-| Token storage key | `localStorage.care_access_token` (raw JWT string) | `localStorage.care_patient_token` (**JSON object**, token at `.token`) |
-| JWT type | standard access token | `patient_login` |
-| Router | `AppRouter` | `PatientRouter` |
-| Identity | a `User` row, with roles/permissions | a **phone number** — possibly several patients |
-| Scoping | facility / organization / role permissions | everything filtered by that phone number |
+| Login | Username and password, optional MFA | Phone number and OTP |
+| Token in local storage | `care_access_token` (raw JWT string) | `care_patient_token` (JSON object with a `token` string) |
+| JWT type | Standard access token | `patient_login` |
+| Route area | Signed-in `_app` | `_patient` and shared routes such as `/patient/home` |
+| Identity | A `User` with roles and permissions | A phone number that may correspond to several patients |
+| Access | Check the relevant resource and action | Scope private data to the authenticated number |
 
-## Reading the token in a plugin
+For external services, token brokering and webhooks, see `care-third-party-services`.
 
-```ts
-const STAFF_KEY   = "care_access_token";
-const PATIENT_KEY = "care_patient_token";
+## Choose the session in the UI
 
-function getPatientToken(): string | null {
-  try {
-    const stored = JSON.parse(localStorage.getItem(PATIENT_KEY) || "null");
-    return stored?.token ?? null;      // note: it's an object, not a bare string
-  } catch {
-    return null;
-  }
-}
+The host sets `window.AuthUserContext` in `care_fe/src/index.tsx`. The shared provider in
+`src/Providers/AuthUserProvider.tsx` wraps staff, patient and signed-out routes. It exposes
+`user`, `isUserLoading`, `signOut`, `patientLogin` and `patientToken`, among other fields.
+In a component rendered by the host, read it with `React.useContext(window.AuthUserContext)`.
+The standalone preview does not supply this provider.
 
-function isPatientSession() {
-  return !localStorage.getItem(STAFF_KEY) && !!getPatientToken();
-}
+- Wait for staff lookup to finish. A resolved staff `user` takes precedence over a patient
+  token. A stored value alone does not prove a session is active. The host checks patient
+  token expiry in `src/Utils/patientToken.ts` and applies route guards in `src/lib/router/auth.ts`.
+- `GlobalMount` is present even during loading and on public pages. Gate staff-only UI **and
+  queries** on a resolved staff user. Enforce access on the server independently.
+- Manifest `routes` are attached to the staff layout. For patient UI, use
+  [PatientPortalHomeSections or PatientPortalAppointmentActions](../care-extension-points/SKILL.md#patient-portal-and-appointments).
+  Use the selected record from the slot and OTP-scoped responses. A patient login does not
+  provide a staff `User`.
+- Give private queries distinct keys by plugin, session type, account or selected patient,
+  and relevant filters. Clear private results on identity changes. Keep bearer tokens out
+  of query keys, URLs and logs.
 
-function getAuthToken() {
-  return localStorage.getItem(STAFF_KEY) ?? getPatientToken();
-}
-```
+## Match routes to credentials
 
-Staff wins when both are present (a staff member testing the patient flow in the same browser).
-
-### `localStorage` or `window.AuthUserContext`?
-
-Both are available. Use them for different things:
-
-| Need | Use |
-| --- | --- |
-| A bearer token for a `fetch` call | `localStorage` (as above). Non-reactive, callable outside React. |
-| The current user's name, id, roles, or to trigger sign-out | `React.useContext(window.AuthUserContext)` |
-
-The context is reactive and correct across tab-sync and token refresh, so anything **rendered** should read it. The API client is not a component and must not depend on React, so it reads `localStorage` directly. Never cache the token in module scope — it is refreshed every few minutes.
-
-The context only exists in the **staff** shell. In the patient portal `window.AuthUserContext` yields no user; identify the caller from the OTP-scoped API responses instead.
-
-## The `/otp` route-prefix convention
-
-Patient tokens **cannot** authenticate against the staff endpoints — the permission classes and
-querysets assume a `User`. Expose a parallel, read-restricted set of routes under an `otp/`
-prefix, and have the client pick the prefix automatically.
-
-Backend (`care_<name>/urls.py`):
+The generated plugin has a staff `/config/` endpoint. For a feature with two audiences, add
+a separate `otp/` route for each operation available to patients. For example, register these
+viewsets on the plugin's router in `urls.py` under `/api/care_connect/`.
 
 ```python
-router.register("sessions",           TeleSessionViewSet,        basename="tele-session")
-router.register("otp/sessions",       OTPTeleSessionViewSet,     basename="otp-tele-session")
-router.register("otp/availabilities", OTPTeleAvailabilityViewSet, basename="otp-tele-availability")
-
-urlpatterns = [
-    *router.urls,
-    path("config/",     ConfigView.as_view()),
-    path("otp/config/", OTPConfigView.as_view()),
-]
+router.register("sessions", TeleSessionViewSet, basename="tele-session")
+router.register("otp/sessions", OTPTeleSessionViewSet, basename="otp-tele-session")
 ```
 
-Frontend (`src/utils/api.ts`):
+The template's `request` helper in `src/utils/api.ts` reads the matching credential at request
+time. Use explicit endpoints so the caller chooses the intended scope even when both keys
+are present. The following methods assume both session viewsets have been implemented.
 
 ```ts
-/** OTP callers get a separate, phone-number-scoped set of routes. */
-function scope() {
-  return isPatientSession() ? "/otp" : "";
-}
-
-sessions.list = (params) =>
-  request(`${scope()}/sessions/`, "GET", undefined,
-    // OTP sessions are already scoped to the caller's phone number.
-    isPatientSession() ? { ...params, facility: undefined } : params);
+const sessions = {
+  forStaff: (booking: string, facility: string) =>
+    request("/sessions/", "GET", undefined, { booking, facility }),
+  forPatient: (booking: string) =>
+    request("/otp/sessions/", "GET", undefined, { booking }),
+};
 ```
 
-### What belongs on each side
-
-| Operation | Staff routes | OTP routes |
-| --- | --- | --- |
-| List / retrieve own records | ✅ | ✅ (phone-scoped) |
-| Join / decline / act on own record | ✅ | ✅ |
-| Read public config | ✅ | ✅ |
-| Create records, invite others, end sessions | ✅ | ❌ |
-| Write to core objects (schedules, availabilities) | ✅ | ❌ (read-only, public rows only) |
-
-Keep the OTP viewsets **deliberately anaemic**. They are the internet-facing surface.
+Send `Authorization: Bearer <token>` only to the configured CARE API. Never substitute the
+other session's token on a missing credential, 401 or 403. The `facility` parameter here is
+part of this example's **staff sessions** API. Check each endpoint's own contract. For
+instance, core's OTP `get_slots_for_day` accepts a facility to find public slots.
 
 ## Backend OTP viewsets
 
-Use CARE's OTP authentication + permission classes and scope on the phone number carried by the
-token — never on a client-supplied identifier:
+Follow `care/emr/api/otp_viewsets/slot.py` inside the backend checkout. The two classes in
+`config/patient_otp_authentication.py` validate the token and require an alternative login with
+a phone number. Always restrict the base queryset using `request.user.phone_number` before
+applying optional filters. DRF uses that queryset for both list and detail lookups.
+
+This example assumes a plugin `TeleSession` model with a foreign key to `TokenBooking`,
+an external UUID and soft deletion, and a patient-safe serializer with an explicit field list.
 
 ```python
+from django_filters import FilterSet, UUIDFilter
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework import mixins
+from rest_framework.viewsets import GenericViewSet
+
+from config.patient_otp_authentication import (
+    JWTTokenPatientAuthentication,
+    OTPAuthenticatedPermission,
+)
+from care_connect.models import TeleSession
+from care_connect.serializers import OTPTeleSessionSerializer
+
+
+class OTPSessionFilters(FilterSet):
+    booking = UUIDFilter(field_name="booking__external_id")
+
+
 class OTPTeleSessionViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet):
-    authentication_classes = [MiddlewareAuthentication]     # OTP/patient-login auth
-    permission_classes = [IsAuthenticated]
-    filterset_fields = ["booking"]        # NOTE: no `facility` field here — see gotcha below
+    authentication_classes = [JWTTokenPatientAuthentication]
+    permission_classes = [OTPAuthenticatedPermission]
+    serializer_class = OTPTeleSessionSerializer
+    lookup_field = "external_id"
+    filter_backends = [DjangoFilterBackend]
+    filterset_class = OTPSessionFilters
 
     def get_queryset(self):
-        phone = self.request.user.phone_number    # from the patient_login token
         return TeleSession.objects.filter(
-            booking__patient__phone_number=phone, deleted=False
+            booking__patient__phone_number=self.request.user.phone_number,
+            booking__patient__deleted=False,
+            booking__deleted=False,
+            deleted=False,
         )
 ```
 
-## Queryset scoping on the staff side
+A booking UUID can only narrow that scope. Use `self.get_object()` for detail actions and
+check each operation separately, including join windows and participant eligibility. Expose
+only the fields required for the patient flow. Keep administrative actions on staff endpoints.
 
-Default to "only what I participate in", widen only after an explicit authorization check:
+## Staff queryset scoping
+
+Use the host's staff authentication and permission defaults. A facility UUID supplied by the
+caller is a filter, never an authorization grant. In this example only participants can list
+their own sessions without a facility. A facility-scoped lookup requires a booking UUID and
+access to its specific scheduling resource, as in CARE's `TokenBookingViewSet.authorize_retrieve`.
 
 ```python
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from care.emr.models.scheduling import TokenBooking
+from care.security.authorization import AuthorizationController
+from care.utils.shortcuts import get_object_or_404
+
+
+# Inside TeleSessionViewSet
 def get_queryset(self):
-    qs = TeleSession.objects.filter(deleted=False)
+    qs = TeleSession.objects.filter(
+        deleted=False, booking__deleted=False, booking__patient__deleted=False
+    )
+    user = self.request.user
     facility_id = self.request.query_params.get("facility")
-    if facility_id:
-        AuthorizationController.call("can_view_facility", self.request.user, facility_id)
-        return qs.filter(...facility=facility_id)
-    return qs.filter(participants__user=self.request.user)
+    if not facility_id:
+        return qs.filter(participants__user=user).distinct()
+    booking_id = self.request.query_params.get("booking")
+    if not booking_id:
+        raise ValidationError({"booking": "Required for facility lookups."})
+    booking = get_object_or_404(
+        TokenBooking,
+        external_id=booking_id,
+        token_slot__resource__facility__external_id=facility_id,
+        patient__deleted=False,
+    )
+    if not AuthorizationController.call("can_list_booking", booking.token_slot.resource, user):
+        raise PermissionDenied()
+    return qs.filter(booking=booking)
 ```
 
-### ⚠️ The scoping gotcha this creates
+This illustrates a booking-level read policy. Apply stricter plugin permissions for private
+content. Authorize writes, invitations and room entry separately. For broader lists, inspect
+`authorize_booking_list` in `care/emr/api/viewsets/scheduling/booking.py` to preserve the
+organization and resource filters.
 
-Staff lookups **must pass `facility=<id>`**. Without it the queryset narrows to sessions the
-caller personally participates in, so front-desk or non-assigned staff see an empty list and no
-action buttons — with no error to debug.
+## Verification
 
-Conversely, patient (OTP) calls **must not** pass `facility` — the OTP filterset has no such
-field and it is meaningless there. Strip it in the client, as shown above.
-
-## Which shell am I in?
-- `AppShellOverlay` is mounted only in `AppRouter` (staff). It never renders in the patient
-  portal — useful when you want a global banner that must not leak to patients.
-- Patient-facing extension points are `AppointmentCardActions` and
-  `AppointmentSlotGroupHeader` (the `PublicAppointments/Schedule.tsx` render site).
-- Plugin `routes` are injected into the **staff** router. Verify the checked-out host's existing
-  patient-facing extension points before promising a patient-portal page. If they cannot support
-  the requirement, file a `care_scaffold` issue with the missing capability and inspected paths,
-  then use a supported surface or defer that feature. Do not change either core checkout.
-
-## Data prerequisites for testing patient self-booking
-
-Not code, but the two things that make patient booking silently return zero results:
-
-1. `Facility.geo_organization` must be the **district** (e.g. Ernakulam), not the state. The
-   patient location picker only offers districts.
-2. The `Schedule.is_public` flag must be `True` ("Make the template public") — `get_slots_for_day`
-   filters `schedule__is_public=True` for OTP callers.
-
-Flow: `/patient/home` → Book Appointment → district → View Facility → practitioner → date →
-slot → Continue → select patient → Confirm.
-
-## Checklist
-
-- [ ] Client picks the token and the `/otp` prefix automatically.
-- [ ] OTP viewsets are read-mostly and scoped by the token's phone number.
-- [ ] No OTP endpoint accepts a caller-supplied patient/facility identifier as its scope.
-- [ ] Staff client always sends `facility=<id>` where the viewset expects it.
-- [ ] Tested as staff **and** as an OTP patient.
+- Test signed-out, staff, OTP, expired-session and both-keys-present cases. Switch accounts
+  and verify that previous records disappear.
+- Use two patient profiles sharing one phone and another profile on a different number.
+  Confirm the third profile's records are inaccessible via list, detail and action URLs.
+- Test staff access with a permitted resource, an unauthorized resource and a mismatched
+  facility. Verify that a denied permission never widens the queryset.
+- For patient booking, use a discoverable facility, practitioner and valid public schedule.
+  `get_slots_for_day` filters on `schedule__is_public=True`. After booking, check the
+  appointment detail at `/patient/visits/<appointmentId>` with and without an encounter.

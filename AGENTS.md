@@ -42,7 +42,11 @@ core. Continue independent plugin work while the affected feature remains blocke
 
 ## If the user asks you to set up an environment or start a new plugin
 
-Execute [`bootstrap.prompt.md`](bootstrap.prompt.md). It is self-contained and idempotent.
+Execute [`bootstrap.prompt.md`](bootstrap.prompt.md). For a new plugin, first ask
+**“What type of CARE plugin are we building?”** Offer **Questionnaire Plugins**, **Workspaces & Widgets** and
+**Integration Plugins** with the [Phase 0 examples](bootstrap.prompt.md#plugin-type). Reuse an
+explicit answer from the user or the current plugin's `.agent/plugin-brief.md`. Decide which
+repositories to generate after the workflow is clear. Environment-only setup can skip the brief.
 
 Each workspace uses its own `care` and `care_fe` checkouts and ports saved in
 `care-scaffold.env` by `scripts/configure-workspace.py`. Optional explicit ports go in that file
@@ -58,7 +62,7 @@ Load the relevant skill(s) from `skills/` on demand:
 
 | Skill | Load it when… |
 | --- | --- |
-| `care-plugin-architecture` | **Always load first.** Decides what goes in the plugin vs. core. |
+| `care-plugin-architecture` | **Always load first.** Check the brief for the plugin type, then choose the CARE interfaces and repositories. |
 | `care-backend-plugin` | Creating/altering the Django app, models, viewsets, settings, celery tasks. |
 | `care-frontend-plugin` | Creating/altering the federated Vite app, manifest, API client, i18n, styling. |
 | `care-design-system` | Writing ANY UI. Tailwind theme, CARE palette, shadcn/ui, icons, scoping, portals. |
@@ -71,8 +75,9 @@ Load the relevant skill(s) from `skills/` on demand:
 ## The one rule that matters
 
 **Zero tracked core changes.** All feature code belongs in the plugin being built. Use existing extension
-points, `meta` JSON fields and Django signals. If none can support the feature, report the blocker
-using the scaffold feedback workflow above. There is no exception for a generic core change.
+points, registered resource extensions and Django signals. Prefer a typed `PlugExtension`
+for attributes of existing resources. Use namespaced `meta` only when extensions are unavailable.
+If none can support the feature, report the blocker using the scaffold feedback workflow above. There is no exception for a generic core change.
 
 ## Conventions in `templates/`
 
@@ -81,6 +86,8 @@ Template files use literal placeholder tokens, substituted by `scripts/new-plugi
 | Token | Example | Meaning |
 | --- | --- | --- |
 | `__PLUGIN_SNAKE__` | `care_connect` | Backend Django app + pip package name |
+| `__PLUGIN_CLASS__` | `CareConnect` | Django app config class prefix |
+| `__PLUGIN_DESCRIPTION__` | `Care Connect plugin for CARE` | One-line package description |
 | `__PLUGIN_FE__` | `care_connect_fe` | Frontend repo / federation slug |
 | `__PLUGIN_FED_NAME__` | `care_connect` | Federation `name` in vite config |
 | `__PLUGIN_TITLE__` | `Care Connect` | Human-readable title |

@@ -2,14 +2,22 @@
 
 **Everything an AI coding agent needs to build a CARE plugin from scratch — in one prompt.**
 
-CARE supports plugins on both sides of the stack:
+## What type of CARE plugin are we building?
 
-- **Backend** — a standalone Django app, pip-installed into `care` and registered through external
-  `ADDITIONAL_PLUGS` configuration.
-- **Frontend** — a standalone Vite app, loaded into `care_fe` at runtime via Module Federation.
+The agent asks this [first question](bootstrap.prompt.md#plugin-type) unless you already gave the type.
 
-Done properly, a plugin adds a complete vertical feature **without changing core**. This repo encodes
-"done properly" as machine-readable skills plus runnable templates.
+| Plugin type | What it does | Examples |
+| --- | --- | --- |
+| **Questionnaire Plugins** | Give clinicians new ways to capture data in a questionnaire. | Dental charts, vision prescriptions |
+| **Workspaces & Widgets** | Visualise clinical data in self-contained components within a patient’s encounter. | A vitals widget |
+| **Integration Plugins** | Connect CARE to external systems and services. | WhatsApp, TeleICU |
+
+If your idea spans types, start with the main workflow. For example, a questionnaire plugin
+can capture blood pressure readings and a widget can show the trend over time.
+
+The agent saves your choice in `.agent/plugin-brief.md` and then determines whether the plugin
+needs a Django backend, a federated React frontend, or both. All three types use existing CARE
+interfaces without changing core.
 
 ## Quick start
 
@@ -57,7 +65,8 @@ existing ones to the latest `origin/develop`, so plugins are always built agains
 A checkout that is on another branch or has local changes is left untouched and reported. Record
 the resulting revisions in `.agent/`. Never edit core tracked files as part of plugin work.
 
-From this checkout, after cloning core and configuring ports, generate a plugin with:
+When running the generator directly, [choose the plugin type](bootstrap.prompt.md#plugin-type)
+and record the brief first. After cloning core and configuring ports, run
 
 ```bash
 ./scripts/new-plugin.sh --name example --title "Care Example"
@@ -66,8 +75,9 @@ From this checkout, after cloning core and configuring ports, generate a plugin 
 The generator initializes separate Git repositories at `care/care_example` and `care_example_fe`
 without creating commits or remotes. Reruns preserve existing plugin repositories and create only
 missing sides. Existing directories without their own Git root are rejected instead of being
-silently adopted. An explicit `--out /path/to/workspace` selects a different workspace root with
-the same layout; the default is the scaffold checkout, even when invoked from another directory.
+silently adopted. For a single-sided plugin pass `--backend-only` or `--frontend-only`.
+Frontend-only generation can run without a backend checkout. Select another workspace with
+`--out /path/to/workspace`. The default is the scaffold checkout, even when invoked elsewhere.
 
 Scaffold blockers and incorrect guidance must be reported on
 [ohcnetwork/care_scaffold](https://github.com/ohcnetwork/care_scaffold/issues); a reusable fix may
@@ -75,7 +85,10 @@ follow in a linked scaffold PR. Follow the [feedback policy](AGENTS.md#scaffold-
 
 ### Workspace isolation
 
-Requires Python 3 and Docker Compose 2.24.4 or newer. To choose ports on first setup, copy
+Use Python 3.9+ for the scaffold scripts, Node.js 24 with npm for the frontend and Docker
+Compose 2.24.4 or newer for the local stack. The backend image supplies Python 3.13.
+
+To choose ports on first setup, copy
 [`care-scaffold.env.example`](care-scaffold.env.example) to your workspace as `care-scaffold.env`
 and edit it before running the helper. Explicit port values win; leave any blank or omit them
 for automatic allocation. This file is the only source for core paths and ports.
@@ -106,11 +119,11 @@ to proceed until you resolve the duplicate configuration.
 Use `./.agent/compose.sh` for all backend operations, including `config`,
 `up -d --build --wait`, and `exec backend python manage.py migrate`. Core `make` commands omit
 the workspace override. Plugin mounts and registration go in `.agent/plugin.compose.yaml`, which
-the wrapper loads when present. Start the host frontend with `REACT_CARE_API_URL` and
-`REACT_ENABLED_APPS` supplied through its process environment, and explicit
+the wrapper loads when present. Follow [bootstrap Phase 6](bootstrap.prompt.md#61-backend)
+to set the bind mount, editable install and `PYTHONPATH` for both Django and Celery.
+Start the host frontend with `REACT_CARE_API_URL` and `REACT_ENABLED_APPS` supplied through its process environment, and explicit
 `--host 127.0.0.1 --port "$CARE_FE_PORT" --strictPort` arguments.
-Pass `--port "$PLUGIN_PORT" --api-url "$CARE_API_URL"` to `new-plugin.sh`; outside bootstrap,
-the generator reads `care-scaffold.env` from the selected workspace root. The first plugin uses its
+The generator reads `care-scaffold.env` from the selected workspace root. The first plugin uses its
 saved port; additional plugins receive another available port. Explicit CLI options take precedence.
 
 ## What's in here
@@ -137,7 +150,24 @@ python3 scripts/test-new-plugin.py
 These use temporary directories and loopback sockets, without starting CARE, modifying existing
 services, or installing npm packages. They check independent plugin Git roots, safe reruns, local
 core exclusion, scaffold ignores, and trackable scaffold sources alongside port/Compose behavior.
-The generator check also needs Node.js; the Compose merge check needs the Docker CLI.
+The generator check needs Node.js. The Compose merge check uses the Docker CLI and exercises
+the documented plugin override, including import resolution from the nested repository.
+
+After updating care_fe, run `python3 scripts/check-frontend-contract.py` to compare the
+catalog with the host's declared slots, literal render sites and federation dependencies.
+It reads the local `care_fe/` checkout by default and accepts a checkout path as an argument.
+
+To test the generated frontend with real Vite builds and a small federated host, install
+[Playwright for Python](https://playwright.dev/python/docs/intro) and Chromium, then run
+
+```bash
+python3 scripts/test-frontend.py
+```
+
+This test installs the generated plugin's npm dependencies in a temporary workspace. It checks
+standalone error recovery, host navigation and query sharing, then changes the source and loads
+the rebuilt manifest again. The API is mocked. For the full CARE stack, use the
+[verification guide](skills/care-plugin-verification/SKILL.md).
 
 ## The prime directive
 

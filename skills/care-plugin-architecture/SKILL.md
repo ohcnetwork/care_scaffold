@@ -1,9 +1,24 @@
 ---
 name: care-plugin-architecture
-description: Load FIRST for any CARE plugin work. Enforces plugin-only changes with read-only core checkouts, explains the two-sided plugin model (Django app + Module Federation micro-frontend), and gives the decision tree for extending core data models without modifying them. Use when starting a plugin or deciding how to implement a feature without core edits.
+description: Load FIRST for CARE plugin work. Identify the plugin type, choose CARE interfaces and decide which repositories the feature needs. Keep both core checkouts read-only.
 ---
 
 # CARE Plugin Architecture
+
+## Plugin type
+
+Start with the user's stated type or the current plugin's `.agent/plugin-brief.md`. If the type
+is missing, ask **“What type of CARE plugin are we building?”** Offer these three choices with
+examples. Save the answer before choosing a frontend, a backend or both.
+
+| Type | Primary workflow | Where to start |
+| --- | --- | --- |
+| **Questionnaire Plugins** | Capture data such as dental charts or vision prescriptions. | Check [questionnaire groups](../care-extension-points/SKILL.md#choosing) and how CARE saves the child answers. |
+| **Workspaces & Widgets** | Visualise clinical data such as vitals in a patient’s encounter. | Check [encounter widgets](../care-extension-points/SKILL.md#choosing), their data sources and configuration. |
+| **Integration Plugins** | Exchange data with services such as WhatsApp or TeleICU. | Map triggers, data flow and permissions with the [third-party services guide](../care-third-party-services/SKILL.md). Keep service credentials on the backend. |
+
+If the plugin combines workflows, record the primary type and plan each additional workflow
+with its own [verification steps](../care-plugin-verification/SKILL.md#verify-the-plugin-workflow).
 
 ## The prime directive
 
@@ -35,8 +50,9 @@ webhook-only integration needs no frontend.
 Need to store new data?
 ├─ Is it a new domain concept (a call session, a lab order, a transcript)?
 │  └─ YES → new model in the plugin. Reference core models by FK; core never references you.
-└─ Is it an attribute of an existing core record (a flag on an availability, a tag)?
-   └─ YES → write into the core model's `meta` JSONField. NO core migration. NO new column.
+└─ Is it an attribute of an existing core record?
+   ├─ The resource and its API support extensions → register a PlugExtension.
+   └─ Otherwise → use namespaced meta if the resource exposes it; if not, report the gap.
 
 Need to react to something happening in core?
 ├─ Django `post_save` / `pre_delete` signal on the core model, registered in your AppConfig.ready()
@@ -44,17 +60,17 @@ Need to react to something happening in core?
 
 Need to show UI somewhere in care_fe?
 ├─ Does a `SupportedPluginComponents` extension point already exist there?
-│  ├─ YES → implement it in your manifest. Zero core changes.  ← 90% of cases
-│  └─ NO  → is there a `PluginOverride` that can replace a registered component? Use that.
+│  ├─ YES → implement it in your manifest.
+│  └─ NO  → check whether the host can register an override via REACT_MFE_REGISTERED_COMPONENTS.
 │           Otherwise report a scaffold blocker; do not edit core.
-└─ Need a whole page? → `manifest.routes` — zero core changes, ever.
+└─ Need a whole staff page? → `manifest.routes` under the signed-in layout.
 
 Need a new setting / credential?
-└─ `PluginSettings` in your plugin's settings.py, defaults + env fallback, values supplied
-   through external `ADDITIONAL_PLUGS` configs. NEVER edit core settings or plug_config.py.
+└─ `PluginSettings` in your plugin's settings.py. Use runtime environment variables for
+   credentials and external `ADDITIONAL_PLUGS` configs for nonsecret settings.
 
 Need a background job?
-└─ Celery task inside your plugin; register beat schedules from your own settings.
+└─ Celery task inside your plugin. Register periodic work from a module Celery loads.
 
 Need to talk to a third-party service (video, LLM, SMS, payments)?
 └─ The plugin backend brokers it. It holds the API secret, authorises the CARE user, and
@@ -63,22 +79,31 @@ Need to talk to a third-party service (video, LLM, SMS, payments)?
    → care-third-party-services
 ```
 
-## The `meta` JSONField pattern
+## Typed resource extensions
 
-Core models (`Availability`, `Device`, `Facility`, …) carry a `meta` JSONField precisely so plugins
-can annotate them. This is the single highest-leverage technique for keeping the core diff at zero.
+Prefer a registered `PlugExtension` for attributes of an existing record when the core resource's
+API accepts and returns `extensions`. Start with `ExtensionResource` in
+`care/emr/extensions/base.py`, then check the target endpoint's resource spec. For example,
+current CARE supports extensions on `Schedule` but its individual `Availability` rows only
+inherit `meta`. Check for a matching care_fe form separately. See the
+[backend registration example](../care-backend-plugin/SKILL.md#typed-resource-extensions).
+
+## The `meta` JSONField fallback
+
+If a resource does not support typed extensions but exposes `meta`, use a namespaced `meta` key.
+For example, an availability record can store a plugin flag without a core migration.
 
 ```python
 # Read
-enabled = availability.meta.get("teleconsultation", {}).get("enabled", False)
+enabled = availability.meta.get("care_connect", {}).get("enabled", False)
 
-# Write (serializer field MUST be write_only — see care-backend-plugin for why)
-availability.meta.setdefault("teleconsultation", {})["enabled"] = True
+# Write from an authorized plugin endpoint.
+availability.meta.setdefault("care_connect", {})["enabled"] = True
 availability.save(update_fields=["meta"])
 ```
 
-Namespace your keys under a single top-level dict named after your plugin, so two plugins never
-collide.
+Preserve other keys when updating `meta`. Core's `EMRResource.to_json()` excludes `meta`.
+Expose only the required values in your own serializer.
 
 ## The signal pattern
 
@@ -92,14 +117,14 @@ def on_booking_created(sender, instance, created, **kwargs):
         return
     if not availability_is_enabled(instance):
         return
-    TeleSession.objects.create(booking=instance, ...)
+    TeleSession.objects.create(booking=instance)
 ```
 
 Registered from `AppConfig.ready()`. Core ships unchanged.
 
 ## When core cannot support the feature
 
-First check existing extension points, routes, overrides, `meta` fields and signals. If none fits,
+First check existing extension points, routes, overrides, resource extensions, `meta` fields and signals. If none fits,
 record the exact missing interface and checked-out core revision in a `care_scaffold` issue, following
 `AGENTS.md`. Use a supported plugin design or leave that feature blocked. A missing core field,
 incorrect core type or absent UI hook does not authorize a core edit.
@@ -129,7 +154,6 @@ care_<name>_fe/                   # frontend repo inside the workspace
 ├── public/locale/en.json         # keys prefixed <name>__
 └── src/
     ├── manifest.tsx              # THE entrypoint — only thing federation exposes
-    ├── types.ts
     ├── utils/api.ts              # window.CARE_API_URL + localStorage token
     ├── components/               # one file per extension point + shared UI
     ├── pages/                    # for manifest.routes
@@ -137,6 +161,8 @@ care_<name>_fe/                   # frontend repo inside the workspace
 ```
 
 ## Order of work
+
+Follow the brief and skip steps the selected workflows do not need.
 
 1. Model + migrations.
 2. Serializers + viewsets + urls.

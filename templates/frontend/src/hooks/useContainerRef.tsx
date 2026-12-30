@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef } from "react";
 
 /**
- * Radix portals (Dialog, Popover, Select, DropdownMenu, Tooltip) render into document.body,
+ * Portals (Dialog, Popover, Select, DropdownMenu, Tooltip) render into document.body,
  * escaping the plugin's scoped Tailwind container. Pass this ref as their `container` target
  * so portalled content stays inside the scope and picks up plugin styles.
  */

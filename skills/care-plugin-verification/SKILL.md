@@ -5,6 +5,16 @@ description: Running, testing and debugging a CARE plugin end to end — dev ser
 
 # Verifying & Debugging a CARE Plugin
 
+## Verify the plugin workflow
+
+Use the success criteria in `.agent/plugin-brief.md`. Check each type the user selected.
+
+| Plugin type | End-to-end check |
+| --- | --- |
+| **Questionnaire Plugins** | Add the group in the questionnaire builder. Fill it in as a clinician, check validation, save and reopen the response. Confirm each answer, including repeated rows where applicable. |
+| **Workspaces & Widgets** | Add and configure the widget in a workspace. Open two test encounters with different data and verify the display updates for the selected encounter. Check empty and read-only states. |
+| **Integration Plugins** | Using a sandbox or test double, trigger the exchange and verify the expected data and result. Check rejected credentials, provider failures and duplicate deliveries where applicable. |
+
 ## Isolated dev topology
 
 Run `bootstrap.prompt.md` first. `$WORKSPACE` defaults to the scaffold checkout itself. Bootstrap
@@ -54,25 +64,53 @@ rebuild for the latter.
 
 ## Fast sanity ladder
 
-Run these in order; the first failure tells you which layer is broken.
+For the generated `connect` example, check each layer in order. Substitute your plugin name
+and skip checks for sides you did not generate.
 
 ```bash
-# 1. Backend alive
-curl -s -o /dev/null -w '%{http_code}\n' "$CARE_API_URL/api/v1/plug_config/"
-
-# 2. Plugin mounted in the URL tree
-curl -s -o /dev/null -w '%{http_code}\n' "$CARE_API_URL/api/care_connect/config/"   # not 404
-
-# 3. Plugin installed in BOTH containers
-"$WORKSPACE/.agent/compose.sh" exec backend pip show care_connect
-"$WORKSPACE/.agent/compose.sh" exec celery pip show care_connect   # check Editable project location: /plugins/care_connect
-
-# 4. Remote bundle served
-curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:$PLUGIN_PORT/assets/remoteEntry.js"
-
-# 5. Host loaded it — in the browser console
-window.__CARE_PLUGIN_RUNTIME__.meta
+curl -fsS "$CARE_API_URL/ping/"
+for service in backend celery; do
+  "$WORKSPACE/.agent/compose.sh" exec -T -w /app "$service" python -c '
+import care_connect
+assert care_connect.__file__ == "/plugins/care_connect/care_connect/__init__.py", care_connect.__file__
+' || exit 1
+  "$WORKSPACE/.agent/compose.sh" exec -T "$service" python -I -m pip show care_connect || exit 1
+done
+curl -fsS "http://127.0.0.1:$PLUGIN_PORT/assets/remoteEntry.js" -o /dev/null
 ```
+
+1. Both services should show `Editable project location: /plugins/care_connect`. Use
+   `-I` only for the pip check so source-tree metadata on `PYTHONPATH` cannot mask
+   the installed distribution. Run the import itself with the normal environment.
+2. Sign in to the staff host and open `/connect`. Confirm that the browser loads the
+   exposed manifest, the lazy page chunk and the stylesheet from the **remote** origin.
+   Check the translated heading. If the paired backend exists, confirm that
+   `GET /api/care_connect/config/` returns only the boolean `enabled` to authenticated staff.
+   For a frontend-only plugin the example endpoint is absent. Check the intended host workflow
+   once you replace the sample page.
+3. Change a visible string in the plugin source, wait for a successful watch build, then
+   hard-reload. A 200 for `remoteEntry.js` or an entry in `window.__CARE_PLUGIN_RUNTIME__.meta`
+   alone does not prove the manifest loaded. The host can retain metadata after a load failure.
+4. The standalone preview has its own origin and query client. Without staff authentication
+   there, the translated config error and retry button are expected.
+
+### Patient appointments with encounters
+
+For OTP integrations, check `GET /api/v1/otp/slots/get_appointments/` with both a linked
+encounter and a booking without one. On older backends, `AttributeError: serialize` in
+`OTPEncounterBaseSpec` indicates [scaffold issue #10](https://github.com/ohcnetwork/care_scaffold/issues/10).
+CARE `41c77bcb` uses an `EMRResource` in `care/emr/resources/encounter/otp_based_flow.py`.
+Run the upstream regression in an isolated test database with this workspace's services.
+
+```bash
+"$WORKSPACE/.agent/compose.sh" exec -T backend python manage.py test \
+  care.emr.tests.test_booking_api.TestOtpSlotViewSet --settings=config.settings.test
+```
+
+For a matching encounter the regression checks only `id`, `status`, `period` and `priority`.
+Deleted or mismatched encounters must yield an empty object. If the test is missing or fails,
+record the revision and link the blocker. Preserve associations and the narrow OTP response.
+Never patch the serializer from a plugin.
 
 ## Playwright
 
@@ -104,20 +142,14 @@ before writing a test.
 
 ### "My backend change had no effect" / "celery runs old code"
 
-The external Compose override mounts the plugin at `/plugins/care_connect` and installs it in
-editable mode at startup in **both** services. Verify the actual rendered configuration:
+Check the rendered `compose.sh config` privately for the bind mount, editable startup
+command and `PYTHONPATH=/plugins/care_connect` in **both** services. The outer directory under
+`/app` can shadow the editable import as a namespace package with `__file__ == None`. Use
+the import checks above even when both containers are healthy. Recreate services with
+`compose.sh up -d --wait` after correcting the external configuration.
 
-```bash
-"$WORKSPACE/.agent/compose.sh" config
-"$WORKSPACE/.agent/compose.sh" exec backend python -c "import care_connect; print(care_connect.__file__)"
-"$WORKSPACE/.agent/compose.sh" exec celery pip show care_connect
-```
-
-The import and editable project location must refer to the mounted plugin, not a stale installed
-copy. Core's installer uses ordinary pip installation; do not run it as an editable-install fix.
-Celery only watches `/app`, so restart it after changes under `/plugins`. Restart both services
-after plugin metadata/dependency changes so their startup installs run again. Recreate services
-with `compose.sh up -d --wait` after changing the external Compose configuration.
+Core's installer uses ordinary pip installation. Restart Celery for changes under `/plugins`
+and restart both services after metadata or dependency changes to rerun their startup installs.
 
 ### "The plugin just isn't there — no error, no component"
 
@@ -132,7 +164,15 @@ Federation failures are caught and logged, then skipped. Check the console for
 
 ### "404s for the plugin's lazy chunks against the frontend host"
 
-Federation retries against the plugin origin after failing on the host origin. **Harmless noise.**
+Inspect the network initiator. The template disables Vite module preloading so that absolute
+preload URLs do not resolve against the host. Check that the actual imports resolve relative
+to the remote entry and that the manifest and lazy chunks still exist after a rebuild.
+
+### "No QueryClient set" or missing router context
+
+Compare the host federation list with the plugin's `shared` packages. The remote must share
+React, React DOM, React i18next, React Query and TanStack Router to read the current host's
+providers. Keep standalone providers in `src/main.tsx`, outside the federated manifest.
 
 ### "CORS error" on a request that should work
 
@@ -151,13 +191,15 @@ i18n key not found in any loaded namespace. The key must live in the **owning pl
 
 ### "Staff sees no data / no action button, but the doctor does"
 
-The staff queryset falls back to "sessions I participate in" unless the client passes
-`facility=<id>`. Add it. Conversely, OTP callers must **not** send `facility`.
+Check the plugin's queryset and authorization rules. For example, a teleconsultation
+view may require a facility filter for a staff list. Verify the user's access on the server.
+An OTP view must scope records to the authenticated phone number regardless of client filters.
 
 ### "Plugin CSS is missing"
 
-`cssCodeSplit: false` and remote CSS is not auto-injected. Third-party packages that ship their
-own CSS will not style anything. Inline the styles or drop the dependency.
+Confirm the manifest imports the scoped stylesheet through `Page`, that federation adds a
+stylesheet link from the remote, and that each plugin root and portal is inside the scope.
+Check the generated CSS before changing the host theme.
 
 ### "An independent plugin isn't discovered automatically"
 
@@ -177,7 +219,7 @@ never pair with loopback.
 ipconfig getifaddr $(route -n get default | awk '/interface/{print $2}')
 ```
 
-Firefox additionally needs `media.peerconnection.ice.obfuscate_host_addresses=false`.
+Check the nominated candidate pair before making any network changes.
 Inspect this workspace's LiveKit container logs for `ICE candidate pair stats` and
 `responsesReceived: 0`; identify the container from its recorded service configuration.
 
@@ -192,7 +234,8 @@ Inspect this workspace's LiveKit container logs for `ICE candidate pair stats` a
 ## Pre-PR checks
 
 ```bash
-(cd "$PLUGIN_FE" && npm run build)
+(cd "$PLUGIN_FE" && npm run typecheck && npm run build)
+"$WORKSPACE/.agent/compose.sh" exec -T backend python manage.py test care_connect.tests --settings=config.settings.test
 git -C "$CARE_BE" diff --exit-code
 git -C "$CARE_BE" diff --cached --exit-code
 git -C "$CARE_FE" diff --exit-code

@@ -13,9 +13,9 @@ Run `care_scaffold/bootstrap.prompt.md` through Phase 6. By default this reposit
 `$WORKSPACE/care/__PLUGIN_SNAKE__`, where `$WORKSPACE` is the scaffold checkout. It has its own
 Git root and is excluded from core through core's local `.git/info/exclude`; the scaffold ignores
 `/care/`. Run Git commands here to track and publish plugin source. Bootstrap mounts it into
-both backend and worker containers through `.agent/plugin.compose.yaml`, installs it in editable
-mode at startup,
-and registers it using `ADDITIONAL_PLUGS` in the container environment.
+both backend and Celery containers at `/plugins/__PLUGIN_SNAKE__` through
+`.agent/plugin.compose.yaml`. Both services set `PYTHONPATH=/plugins/__PLUGIN_SNAKE__`, install
+the package in editable mode at startup, and register it through `ADDITIONAL_PLUGS`.
 
 All implementation work belongs in this plugin repository. Do not edit either core checkout,
 including its settings, `plug_config.py`, environment files, or Docker configuration.
@@ -28,6 +28,19 @@ source "$WORKSPACE/care-scaffold.env"
 "$WORKSPACE/.agent/compose.sh" up -d --wait
 "$WORKSPACE/.agent/compose.sh" exec backend python manage.py makemigrations __PLUGIN_SNAKE__
 "$WORKSPACE/.agent/compose.sh" exec backend python manage.py migrate
+"$WORKSPACE/.agent/compose.sh" exec backend python manage.py test __PLUGIN_SNAKE__.tests --settings=config.settings.test
+```
+
+Verify that the nested repository under `/app` does not shadow the package in either process.
+An import with `__file__` equal to `None` indicates a namespace package.
+
+```bash
+for service in backend celery; do
+  "$WORKSPACE/.agent/compose.sh" exec -T -w /app "$service" python -c '
+import __PLUGIN_SNAKE__ as plugin
+assert plugin.__file__ == "/plugins/__PLUGIN_SNAKE__/__PLUGIN_SNAKE__/__init__.py", plugin.__file__
+' || exit 1
+done
 ```
 
 Use `.agent/compose.sh` for every backend command to preserve its isolated project and ports.
@@ -39,7 +52,7 @@ Mounted automatically at `/api/__PLUGIN_SNAKE__/` by core's `config/urls.py`.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/__PLUGIN_SNAKE__/config/` | Client-safe configuration |
+| GET | `/api/__PLUGIN_SNAKE__/config/` | Client-safe configuration for authenticated staff |
 
 ## Settings
 

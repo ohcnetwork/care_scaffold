@@ -13,7 +13,8 @@ this directory; run Git commands in this repository to track and publish its sou
 
 ```bash
 npm install
-npm run dev        # initial build, then preview :__PLUGIN_PORT__ + build watcher
+npm run typecheck
+npm run dev        # watch builds and preview on :__PLUGIN_PORT__
 ```
 
 After bootstrap Phase 6, enable it through the host process environment:
@@ -35,7 +36,15 @@ change.
 
 The preview binds only to localhost and requires port **__PLUGIN_PORT__**. If another
 service takes that port, startup fails instead of silently changing the remote URL.
-The standalone harness uses `__PLUGIN_API_URL__`; inside CARE the host supplies its API URL.
+The standalone harness uses `__PLUGIN_API_URL__` and its own query client and English
+translations. Its origin has no access to the host's staff session. Inside CARE, the host
+supplies the API URL, query client, router and translations.
+
+With the paired backend, sign in to CARE and open `/__PLUGIN_ROUTE__` to check the
+authenticated config response. For a frontend-only plugin the sample config endpoint is
+absent. Replace the sample page and facility action with the workflow in the brief.
+For example, register a questionnaire group in `registeredQuestionGroups` and test it in
+the form builder, or add a vitals widget to `encounterWidgets` and test it in an encounter.
 
 When generating into a configured workspace, `new-plugin.sh` reads `care-scaffold.env`
 for its API URL and first plugin port. Later plugins receive another available port if
@@ -50,7 +59,7 @@ that port is already recorded in another frontend plugin in the workspace. `--po
 | Path | Purpose |
 | --- | --- |
 | `src/manifest.tsx` | The only module federation exposes. Routes, components, nav items, side-effect registrations. |
-| `src/utils/api.ts` | Fetch client. Uses `window.CARE_API_URL` and the staff/OTP token, with the `/otp` prefix applied automatically. |
+| `src/utils/api.ts` | Fetch client. Uses the patient token for explicit `/otp/` paths and the staff token for other paths. |
 | `src/components/Page.tsx` | Tailwind scoping wrapper. Wrap every rendered root. |
 | `public/locale/en.json` | i18n keys, all prefixed `__I18N_PREFIX__`. |
 
@@ -60,6 +69,8 @@ that port is already recorded in another frontend plugin in the workspace. `--po
   every page of `care_fe`.
 - Every user-facing string is `t("__I18N_PREFIX__key")`, defined in this repo's `en.json`.
   Never add keys to `care_fe`'s locale files.
-- `cssCodeSplit: false` and remote CSS is not auto-injected: do not depend on packages that
-  ship their own stylesheets.
+- Keep `@tanstack/react-query` and `@tanstack/react-router` in the federation `shared`
+  list so hooks and links use the host's providers.
+- Federation links the plugin stylesheet when loading the manifest. Scope utilities
+  to `.__PLUGIN_CONTAINER__` and keep global resets out of the bundle.
 - Prop types are structural mirrors of `care_fe/src/pluginTypes.ts`, never imports.
