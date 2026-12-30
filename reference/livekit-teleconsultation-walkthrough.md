@@ -30,6 +30,8 @@ are absent from the care_fe `b88e9ff9` slot catalog. Recheck the
 
 ## The brief
 
+**Plugin type** — Integration Plugins. CARE connects to LiveKit for video consultations.
+
 > Doctors and patients hold a video consultation attached to an existing appointment.
 > Staff toggle "teleconsultation" on a schedule availability. Bookings against that availability
 > automatically get a call session. Both parties see a Join button at the right time, patients

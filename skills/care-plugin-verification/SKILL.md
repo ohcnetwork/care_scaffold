@@ -5,6 +5,16 @@ description: Running, testing and debugging a CARE plugin end to end — dev ser
 
 # Verifying & Debugging a CARE Plugin
 
+## Verify the plugin workflow
+
+Use the success criteria in `.agent/plugin-brief.md`. Check each type the user selected.
+
+| Plugin type | End-to-end check |
+| --- | --- |
+| **Questionnaire Plugins** | Add the group in the questionnaire builder. Fill it in as a clinician, check validation, save and reopen the response. Confirm each answer, including repeated rows where applicable. |
+| **Workspaces & Widgets** | Add and configure the widget in a workspace. Open two test encounters with different data and verify the display updates for the selected encounter. Check empty and read-only states. |
+| **Integration Plugins** | Using a sandbox or test double, trigger the exchange and verify the expected data and result. Check rejected credentials, provider failures and duplicate deliveries where applicable. |
+
 ## Isolated dev topology
 
 Run `bootstrap.prompt.md` first. `$WORKSPACE` defaults to the scaffold checkout itself. Bootstrap
@@ -74,8 +84,10 @@ curl -fsS "http://127.0.0.1:$PLUGIN_PORT/assets/remoteEntry.js" -o /dev/null
    the installed distribution. Run the import itself with the normal environment.
 2. Sign in to the staff host and open `/connect`. Confirm that the browser loads the
    exposed manifest, the lazy page chunk and the stylesheet from the **remote** origin.
-   Check the translated heading and the response from `GET /api/care_connect/config/`.
-   The generated endpoint returns only the boolean `enabled` to authenticated staff.
+   Check the translated heading. If the paired backend exists, confirm that
+   `GET /api/care_connect/config/` returns only the boolean `enabled` to authenticated staff.
+   For a frontend-only plugin the example endpoint is absent. Check the intended host workflow
+   once you replace the sample page.
 3. Change a visible string in the plugin source, wait for a successful watch build, then
    hard-reload. A 200 for `remoteEntry.js` or an entry in `window.__CARE_PLUGIN_RUNTIME__.meta`
    alone does not prove the manifest loaded. The host can retain metadata after a load failure.

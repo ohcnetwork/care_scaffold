@@ -24,6 +24,10 @@ usage() {
   cat <<'EOF'
 Usage: new-plugin.sh --name <short-name> [options]
 
+Before generation, ask "What type of CARE plugin are we building?"
+Choose Questionnaire Plugins, Workspaces & Widgets or Integration Plugins in
+bootstrap.prompt.md Phase 0. Select the repositories independently below.
+
   --name         Short lowercase plugin name, e.g. "connect"  (required)
   --title        Human readable title       [default: "Care <Name>"]
   --description  One-line description       [default: "<Title> plugin for CARE"]

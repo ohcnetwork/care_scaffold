@@ -23,10 +23,18 @@ jobs:
       - name: Create plugin idea issues
         env:
           GH_TOKEN: ${{ github.token }}
+          TYPE_PROMPT: |-
+            ## What type of CARE plugin are we building?
+
+            Choose the primary workflow for the brief.
+
+            1. **Questionnaire Plugins** — Capture data with tools such as dental charts or vision prescriptions.
+            2. **Workspaces & Widgets** — Visualise clinical data in an encounter, for example with a vitals widget.
+            3. **Integration Plugins** — Connect CARE to services such as WhatsApp or TeleICU.
         run: |
           jq -c '.[]' .github/bootstrap-issues/issues.json | while read -r issue; do
             title="$(jq -r '.title' <<< "$issue")"
-            body="$(jq -r '.body' <<< "$issue")"
+            body="$(jq -r '.body + "\n\n" + env.TYPE_PROMPT' <<< "$issue")"
 
             if gh issue list --state all --limit 100 --json title |
               jq -e --arg title "$title" 'any(.[]; .title == $title)' >/dev/null; then

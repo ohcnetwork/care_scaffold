@@ -37,10 +37,14 @@ change.
 The preview binds only to localhost and requires port **__PLUGIN_PORT__**. If another
 service takes that port, startup fails instead of silently changing the remote URL.
 The standalone harness uses `__PLUGIN_API_URL__` and its own query client and English
-translations. Its origin has no access to the host's staff session. To check the
-authenticated config response, sign in to CARE and open `/__PLUGIN_ROUTE__` or use
-the link in the facility actions menu. Inside CARE, the host supplies the API URL,
-query client, router and translations.
+translations. Its origin has no access to the host's staff session. Inside CARE, the host
+supplies the API URL, query client, router and translations.
+
+With the paired backend, sign in to CARE and open `/__PLUGIN_ROUTE__` to check the
+authenticated config response. For a frontend-only plugin the sample config endpoint is
+absent. Replace the sample page and facility action with the workflow in the brief.
+For example, register a questionnaire group in `registeredQuestionGroups` and test it in
+the form builder, or add a vitals widget to `encounterWidgets` and test it in an encounter.
 
 When generating into a configured workspace, `new-plugin.sh` reads `care-scaffold.env`
 for its API URL and first plugin port. Later plugins receive another available port if

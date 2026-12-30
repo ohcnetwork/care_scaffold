@@ -42,7 +42,11 @@ core. Continue independent plugin work while the affected feature remains blocke
 
 ## If the user asks you to set up an environment or start a new plugin
 
-Execute [`bootstrap.prompt.md`](bootstrap.prompt.md). It is self-contained and idempotent.
+Execute [`bootstrap.prompt.md`](bootstrap.prompt.md). For a new plugin, first ask
+**“What type of CARE plugin are we building?”** Offer **Questionnaire Plugins**, **Workspaces & Widgets** and
+**Integration Plugins** with the [Phase 0 examples](bootstrap.prompt.md#plugin-type). Reuse an
+explicit answer from the user or the current plugin's `.agent/plugin-brief.md`. Decide which
+repositories to generate after the workflow is clear. Environment-only setup can skip the brief.
 
 Each workspace uses its own `care` and `care_fe` checkouts and ports saved in
 `care-scaffold.env` by `scripts/configure-workspace.py`. Optional explicit ports go in that file
@@ -58,7 +62,7 @@ Load the relevant skill(s) from `skills/` on demand:
 
 | Skill | Load it when… |
 | --- | --- |
-| `care-plugin-architecture` | **Always load first.** Decides what goes in the plugin vs. core. |
+| `care-plugin-architecture` | **Always load first.** Check the brief for the plugin type, then choose the CARE interfaces and repositories. |
 | `care-backend-plugin` | Creating/altering the Django app, models, viewsets, settings, celery tasks. |
 | `care-frontend-plugin` | Creating/altering the federated Vite app, manifest, API client, i18n, styling. |
 | `care-design-system` | Writing ANY UI. Tailwind theme, CARE palette, shadcn/ui, icons, scoping, portals. |

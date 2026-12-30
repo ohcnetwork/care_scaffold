@@ -91,7 +91,20 @@ from the name of a local component. Check the host's actual render site and prop
 
 ## Choosing
 
-1. **Can it be a staff page?** → `routes` + a nav item.
+Start with the plugin type in the brief. Check these interfaces in the current host.
+
+- **Questionnaire Plugins** use `manifest.registeredQuestionGroups`. Supply the group type
+  with its full plugin slug (e.g. `care_dental_fe.chart`), subjects, child schema, builder
+  and fill component. CARE manages the child answers. See `src/components/QuestionnaireV2/groups/registry.ts`.
+- **Workspaces & Widgets** use `manifest.encounterWidgets`. Supply a local key such as `vitals`
+  with a `component` and `configSchema`. The host prefixes the key with the plugin slug in
+  `src/hooks/useCareAppEncounterWidgets.ts`.
+- **Integration Plugins** can run entirely on the backend. For a user-facing action, choose
+  the slot where the user needs it and verify the relevant [auth context](../care-auth-contexts/SKILL.md).
+
+For additional UI, choose the closest fit.
+
+1. **Does it need a dedicated staff page?** → `routes` + a nav item.
 2. **Does it belong next to an existing object?** → find that object's page in the table above.
 3. **Is it global/ambient?** → `GlobalMount`; explicitly gate session-specific UI.
 4. **Does it need to *replace* core UI rather than sit beside it?** → `overrides`.

@@ -2,14 +2,22 @@
 
 **Everything an AI coding agent needs to build a CARE plugin from scratch — in one prompt.**
 
-CARE supports plugins on both sides of the stack:
+## What type of CARE plugin are we building?
 
-- **Backend** — a standalone Django app, pip-installed into `care` and registered through external
-  `ADDITIONAL_PLUGS` configuration.
-- **Frontend** — a standalone Vite app, loaded into `care_fe` at runtime via Module Federation.
+The agent asks this [first question](bootstrap.prompt.md#plugin-type) unless you already gave the type.
 
-Done properly, a plugin adds a complete vertical feature **without changing core**. This repo encodes
-"done properly" as machine-readable skills plus runnable templates.
+| Plugin type | What it does | Examples |
+| --- | --- | --- |
+| **Questionnaire Plugins** | Give clinicians new ways to capture data in a questionnaire. | Dental charts, vision prescriptions |
+| **Workspaces & Widgets** | Visualise clinical data in self-contained components within a patient’s encounter. | A vitals widget |
+| **Integration Plugins** | Connect CARE to external systems and services. | WhatsApp, TeleICU |
+
+If your idea spans types, start with the main workflow. For example, a questionnaire plugin
+can capture blood pressure readings and a widget can show the trend over time.
+
+The agent saves your choice in `.agent/plugin-brief.md` and then determines whether the plugin
+needs a Django backend, a federated React frontend, or both. All three types use existing CARE
+interfaces without changing core.
 
 ## Quick start
 
@@ -57,7 +65,8 @@ existing ones to the latest `origin/develop`, so plugins are always built agains
 A checkout that is on another branch or has local changes is left untouched and reported. Record
 the resulting revisions in `.agent/`. Never edit core tracked files as part of plugin work.
 
-From this checkout, after cloning core and configuring ports, generate a plugin with:
+When running the generator directly, [choose the plugin type](bootstrap.prompt.md#plugin-type)
+and record the brief first. After cloning core and configuring ports, run
 
 ```bash
 ./scripts/new-plugin.sh --name example --title "Care Example"

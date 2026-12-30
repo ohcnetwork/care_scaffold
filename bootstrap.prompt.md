@@ -48,17 +48,46 @@ available; do not open or implement a core patch as part of the plugin task.
 
 ## Phase 0 — Brief and repository paths
 
-Use known answers; ask only for missing product decisions, in one batch:
+Set `$WORKSPACE` to the absolute path of this scaffold checkout. For an environment-only
+request, skip the plugin brief and run Phases 1–3.
 
-- Plugin name: short lowercase word, such as `connect`; derive `care_connect`, `care_connect_fe`,
-  settings prefix `CONNECT`, and i18n prefix `connect__`.
-- Feature, data model, lifecycle, roles and third-party services.
+### Plugin type
+
+For a new plugin, ask this question first and wait for the answer before designing or generating
+the plugin. If the user or the current plugin's brief already names a type, reuse it.
+
+> **What type of CARE plugin are we building?**
+>
+> 1. **Questionnaire Plugins** — Help clinicians capture data, for example with dental charts or vision prescriptions.
+> 2. **Workspaces & Widgets** — Visualise clinical data within a patient’s encounter, for example with a self-contained vitals widget.
+> 3. **Integration Plugins** — Connect CARE to external systems or services such as WhatsApp or TeleICU.
+
+If the idea spans types, ask which workflow comes first and record any secondary types. If
+the user is unsure, ask what the clinician should be able to do and suggest a type for them to
+confirm. A project name or an issue category like “Clinical services” does not establish the type.
+
+### Complete the brief
+
+Ask only for missing details in one follow-up. Include the questions relevant to the chosen workflow.
+
+| Type | Follow-up |
+| --- | --- |
+| Questionnaire Plugins | What should clinicians enter? Which fields repeat, and what makes an answer valid? |
+| Workspaces & Widgets | What should clinicians see, where in the encounter should it appear, and which readings or time range matter? |
+| Integration Plugins | Which system connects to CARE, what triggers the exchange, and what data moves in each direction? |
+
+Also cover these details where relevant.
+
+- Pick a short lowercase name such as `connect`. Derive `care_connect`, `care_connect_fe`,
+  settings prefix `CONNECT` and i18n prefix `connect__`.
+- Identify who uses the plugin, the data they work with, its lifecycle and how to tell the workflow succeeded.
 - UI surface and whether patient OTP flows are required. Consult existing extension points.
 - Repository locations: default to `care/care_<name>` and `care_<name>_fe` inside this scaffold
   checkout. Use a separate scaffold checkout per isolated stack. Both plugin sides are optional.
 
-Set absolute `$WORKSPACE` to this **scaffold checkout**, not its parent or a core checkout.
-Record answers in `$WORKSPACE/.agent/plugin-brief.md`. Existing plugin repositories must be
+Record the **primary plugin type**, any secondary types, the workflow and its success criteria
+in `$WORKSPACE/.agent/plugin-brief.md` alongside the other answers. Decide separately whether
+the plugin needs a backend, a frontend or both. Existing plugin repositories must be
 inspected and reused only when they are the intended plugin; the generator preserves existing
 plugin repositories and creates only missing sides.
 
@@ -218,8 +247,9 @@ tracked core files are unchanged. Environment changes require a host restart on 
 
 ## Phase 4 — Load skills
 
-Read `$WORKSPACE/skills/care-plugin-architecture/SKILL.md` first, then the skills relevant to the
-current step. `AGENTS.md` is the repository-boundary policy for future sessions. Keep skill
+Read the [architecture guide](skills/care-plugin-architecture/SKILL.md#plugin-type) first.
+Use the type in the brief to choose the relevant skills and verify the required CARE interfaces
+before generating repositories. `AGENTS.md` is the repository-boundary policy for future sessions. Keep skill
 installation copies, if required by the agent runtime, in the ignored `$WORKSPACE/.github/skills/`.
 Keep the source `skills/` and `templates/` tracked; do not edit generated copies as the source.
 
@@ -361,9 +391,11 @@ npm run dev
 Restart only the host through `.agent/frontend.sh` and hard-reload the browser after rebuilding
 the remote. The plugin uses a strict preview port; resolve conflicts without adopting other servers.
 
-**Check** the actual integration. Open `/connect` while signed in to CARE. Confirm that the
-manifest, lazy chunks and CSS load from the remote and the config request returns the expected
-boolean. Edit a visible string, wait for a successful rebuild and hard-reload. A successful
+**Check** the actual integration. Open the generated route (here `/connect`) while signed in to CARE.
+Confirm that the manifest, lazy chunks and CSS load from the remote. Check the config boolean only
+if the paired backend exists. For a frontend-only plugin, replace the sample config call and route
+with the intended questionnaire group, widget or other UI during implementation.
+Edit a visible string, wait for a successful rebuild and hard-reload. A successful
 `remoteEntry.js` request and the presence of metadata alone can mask a failed manifest load.
 Use the [verification guide](skills/care-plugin-verification/SKILL.md#fast-sanity-ladder) for details.
 
@@ -393,8 +425,9 @@ matching skill for each step and report scaffold defects as they are found.
 
 ## Phase 8 — Verify
 
-1. Exercise the staff happy path and patient OTP flows when applicable.
-2. Confirm plugin requests hit its API and use the right permission scope.
+1. Exercise the [workflow for each plugin type](skills/care-plugin-verification/SKILL.md#verify-the-plugin-workflow)
+   in the brief. Check the success criteria and any applicable staff and patient OTP flows.
+2. Confirm requests reach the intended CARE, plugin or external API with the right permission scope.
 3. Build the frontend plugin and run relevant plugin tests. Keep test configuration and test code
    in the plugin or `.agent/`, never patch core test settings to make a run pass.
 4. Inspect both core checkouts:
@@ -418,7 +451,7 @@ before remote publication. Scaffold issue fixes belong in a separate scaffold PR
 
 ## Final report
 
-Report plugin paths and remote URLs (or pending publication), functionality and verification,
+Report the plugin type, plugin paths and remote URLs (or pending publication), functionality and verification,
 API routes and extension points, the core revisions built against (and whether each was latest),
 saved ports and exact restart commands
 (`.agent/compose.sh`, `.agent/frontend.sh`, plugin `npm run dev`), and scaffold issue/PR links.

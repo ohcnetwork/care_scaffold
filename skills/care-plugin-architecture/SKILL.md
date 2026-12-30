@@ -1,9 +1,24 @@
 ---
 name: care-plugin-architecture
-description: Load FIRST for any CARE plugin work. Enforces plugin-only changes with read-only core checkouts, explains the two-sided plugin model (Django app + Module Federation micro-frontend), and gives the decision tree for extending core data models without modifying them. Use when starting a plugin or deciding how to implement a feature without core edits.
+description: Load FIRST for CARE plugin work. Identify the plugin type, choose CARE interfaces and decide which repositories the feature needs. Keep both core checkouts read-only.
 ---
 
 # CARE Plugin Architecture
+
+## Plugin type
+
+Start with the user's stated type or the current plugin's `.agent/plugin-brief.md`. If the type
+is missing, ask **“What type of CARE plugin are we building?”** Offer these three choices with
+examples. Save the answer before choosing a frontend, a backend or both.
+
+| Type | Primary workflow | Where to start |
+| --- | --- | --- |
+| **Questionnaire Plugins** | Capture data such as dental charts or vision prescriptions. | Check [questionnaire groups](../care-extension-points/SKILL.md#choosing) and how CARE saves the child answers. |
+| **Workspaces & Widgets** | Visualise clinical data such as vitals in a patient’s encounter. | Check [encounter widgets](../care-extension-points/SKILL.md#choosing), their data sources and configuration. |
+| **Integration Plugins** | Exchange data with services such as WhatsApp or TeleICU. | Map triggers, data flow and permissions with the [third-party services guide](../care-third-party-services/SKILL.md). Keep service credentials on the backend. |
+
+If the plugin combines workflows, record the primary type and plan each additional workflow
+with its own [verification steps](../care-plugin-verification/SKILL.md#verify-the-plugin-workflow).
 
 ## The prime directive
 
@@ -146,6 +161,8 @@ care_<name>_fe/                   # frontend repo inside the workspace
 ```
 
 ## Order of work
+
+Follow the brief and skip steps the selected workflows do not need.
 
 1. Model + migrations.
 2. Serializers + viewsets + urls.
